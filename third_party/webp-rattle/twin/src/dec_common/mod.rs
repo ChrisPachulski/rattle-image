@@ -1,0 +1,167 @@
+// Made by twin/make.py from dec_common/src/lib.rt, which is the one to edit. Nothing is proved of this copy.
+//! Types shared by the decoders, from libwebp's `src/webp/decode.h`, `src/dec/vp8_dec.h` and
+//! `src/dec/webpi_dec.h`.
+//!
+//! What differs from the C:
+//! - Only the RGBA output view is kept (`WebPDecBuffer.u.RGBA`), since `WebPDecodeRGBA` and
+//!   `WebPAnimDecoder` use no other. Cropping, scaling, dithering and threads are not ported, so
+//!   `VP8Io`'s fields for them hold what `WebPIoInitFromOptions` gives without options.
+//! - `VP8Io` holds no pointers. Its input (`data`, `data_size`) is passed to the functions that
+//!   read it, and the rows of `put` (`y`, `u`, `v`, `a`) are arguments of `VP8IoHooks::put`.
+//! - The three function pointers of `VP8Io` are the trait `VP8IoHooks`, and `opaque` is its `self`.
+//! - A C `int` that is never negative is a `usize`.
+
+/// `VP8StatusCode` of `src/webp/decode.h`, with the same discriminants.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VP8StatusCode {
+    Ok = 0,
+    OutOfMemory = 1,
+    InvalidParam = 2,
+    BitstreamError = 3,
+    UnsupportedFeature = 4,
+    Suspended = 5,
+    UserAbort = 6,
+    NotEnoughData = 7,
+}
+
+/// `WEBP_CSP_MODE`: the color spaces that the port writes. `Bgra` is what the lossless decoder
+/// holds its pixels in (`MODE_BGRA`, a `u32` of ARGB in memory order b, g, r, a).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WebPCspMode {
+    Rgba = 1,
+    Bgra = 3,
+}
+
+/// `VP8Io` of `src/dec/vp8_dec.h`, without its pointers and hooks.
+#[derive(Clone, Debug)]
+pub struct VP8Io {
+    /// Picture dimensions in pixels, set by `VP8GetHeaders` or `VP8LDecodeHeader`.
+    pub width: usize,
+    pub height: usize,
+
+    /// Set before calling `put`: position of the current rows (in pixels), and the size of the sample.
+    pub mb_y: usize,
+    pub mb_w: usize,
+    pub mb_h: usize,
+    /// Row strides of the luma and chroma rows given to `put`.
+    pub y_stride: usize,
+    pub uv_stride: usize,
+
+    /// A recommendation for the yuv->rgb converter, set when calling `setup`.
+    pub fancy_upsampling: bool,
+    /// If true, in-loop filtering is not performed even if present in the bitstream.
+    pub bypass_filtering: bool,
+
+    /// Cropping parameters. Without options the crop is the whole picture.
+    pub use_cropping: bool,
+    pub crop_left: usize,
+    pub crop_right: usize,
+    pub crop_top: usize,
+    pub crop_bottom: usize,
+
+    /// Scaling parameters. Scaling is not ported, so `use_scaling` stays false.
+    pub use_scaling: bool,
+    pub scaled_width: usize,
+    pub scaled_height: usize,
+}
+
+impl VP8Io {
+    /// `VP8InitIo`: everything zero.
+    pub fn new() -> VP8Io {
+        VP8Io {
+            width: 0,
+            height: 0,
+            mb_y: 0,
+            mb_w: 0,
+            mb_h: 0,
+            y_stride: 0,
+            uv_stride: 0,
+            fancy_upsampling: false,
+            bypass_filtering: false,
+            use_cropping: false,
+            crop_left: 0,
+            crop_right: 0,
+            crop_top: 0,
+            crop_bottom: 0,
+            use_scaling: false,
+            scaled_width: 0,
+            scaled_height: 0,
+        }
+    }
+}
+
+/// The hooks of `VP8Io`: `setup`, `put` and `teardown`. `self` is `io->opaque`.
+///
+/// What an implementation promises is its three `ghost` members: relations between the hooks before,
+/// the arguments, the result, and the hooks after. The generic decoder says which calls it made in
+/// terms of them.
+///
+/// What it needs so as not to panic is in the other two: `Fits` before `setup`, and `Able` from
+/// then on, for a picture of `io.crop_right` x `io.crop_bottom`, after `n` calls of `put`.
+pub trait VP8IoHooks {
+
+    /// Called just before starting to decode the blocks. Returns false in case of setup error,
+    /// and then `teardown` is not called.
+    fn setup(&mut self, io: &mut VP8Io) -> bool
+
+        ;
+
+    /// Called when fresh samples are available, in YUV420: `io.mb_w` x `io.mb_h` pixels at row
+    /// `io.mb_y`. `y`, `u` and `v` start at the first sample of the first row (`io->y`, `io->u`,
+    /// `io->v`), with strides `io.y_stride` and `io.uv_stride`. `a` is `io->a`: the alpha rows
+    /// for the same area with stride `io.width`, if the picture has alpha. Returns false in case
+    /// of error or abort request.
+    fn put(&mut self, io: &VP8Io, y: &[u8], u: &[u8], v: &[u8], a: Option<&[u8]>) -> bool
+
+        ;
+
+    /// Called just after block decoding is finished (or when an error occurred during `put`).
+    fn teardown(&mut self, io: &VP8Io)
+
+        ;
+}
+
+/// `WebPDecBuffer` of `src/webp/decode.h`, with the RGBA view only (`u.RGBA`): `rgba` holds
+/// `height` rows of `stride` bytes.
+#[derive(Clone, Debug)]
+pub struct WebPDecBuffer {
+    pub colorspace: WebPCspMode,
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+    pub stride: usize,
+}
+
+impl WebPDecBuffer {
+    /// `WebPInitDecBuffer`, for RGBA output.
+    pub fn new() -> WebPDecBuffer {
+        WebPDecBuffer { colorspace: WebPCspMode::Rgba, width: 0, height: 0, rgba: Vec::new(), stride: 0 }
+    }
+}
+
+/// `WebPIoInitFromOptions` of `src/dec/webp_dec.c` for options that ask for nothing
+/// (`WebPDecode` with a fresh `WebPDecoderConfig`): no cropping, no scaling, in-loop filtering
+/// on, fancy upsampling on. It can't fail then.
+pub fn webp_io_init_from_options(io: &mut VP8Io) -> bool {
+    let w = io.width;
+    let h = io.height;
+
+    // Cropping
+    io.use_cropping = false;
+    io.crop_left = 0;
+    io.crop_top = 0;
+    io.crop_right = w;
+    io.crop_bottom = h;
+    io.mb_w = w;
+    io.mb_h = h;
+
+    // Scaling
+    io.use_scaling = false;
+
+    // Filter
+    io.bypass_filtering = false;
+
+    // Fancy upsampler
+    io.fancy_upsampling = true;
+    true
+}

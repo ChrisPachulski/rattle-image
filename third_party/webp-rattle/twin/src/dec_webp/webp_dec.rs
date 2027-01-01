@@ -1,0 +1,837 @@
+// Made by twin/make.py from dec_webp/src/webp_dec.rt, which is the one to edit. Nothing is proved of this copy.
+//! `src/dec/webp_dec.c`: main decoding functions for WEBP images, with the types of
+//! `src/dec/webpi_dec.h` (`WebPDecParams`, `WebPHeaderStructure`) and of `src/webp/decode.h`
+//! (`WebPBitstreamFeatures`, `WebPDecoderConfig`).
+//!
+//! RIFF layout is:
+//!   Offset  tag
+//!   0...3   "RIFF" 4-byte tag
+//!   4...7   size of image data (including metadata) starting at offset 8
+//!   8...11  "WEBP"   our form-type signature
+//! The RIFF container (12 bytes) is followed by appropriate chunks:
+//!   12..15  "VP8 ": 4-bytes tags, signaling the use of VP8 video format
+//!   16..19  size of the raw VP8 image data, starting at offset 20
+//!   20....  the VP8 bytes
+//! Or,
+//!   12..15  "VP8L": 4-bytes tags, signaling the use of VP8L lossless format
+//!   16..19  size of the raw VP8L image data, starting at offset 20
+//!   20....  the VP8L bytes
+//! Or,
+//!   12..15  "VP8X": 4-bytes tags, describing the extended-VP8 chunk.
+//!   16..19  size of the VP8X chunk starting at offset 20.
+//!   20..23  VP8X flags bit-map corresponding to the chunk-types present.
+//!   24..26  Width of the Canvas Image.
+//!   27..29  Height of the Canvas Image.
+//! There can be extra chunks after the "VP8X" chunk (ICCP, ANMF, VP8, VP8L, XMP, EXIF  ...)
+//! All sizes are in little-endian order.
+//! Note: chunk data size must be padded to multiple of 2 when written.
+//!
+//! Not ported: the `WebPDecode*Into` and `WebPDecodeRGB`.. helpers for the other color spaces,
+//! `WebPDecodeYUV`, `WebPValidateDecoderConfig` and `WebPCheckCropDimensions`. The incremental
+//! decoder is `idec_dec`. `WebPIoInitFromOptions` is `crate::dec_common::webp_io_init_from_options`.
+
+// The two decoders below are the crates `dec_vp8` and `dec_vp8l`, named in full where they are
+// called.
+
+use crate::dec_webp::buffer_dec::{webp_allocate_dec_buffer, webp_free_dec_buffer};
+use crate::dec_webp::format_constants::{
+    ALPHA_FLAG, ANIMATION_FLAG, CHUNK_HEADER_SIZE, CHUNK_SIZE_UNKNOWN, MAX_CHUNK_PAYLOAD, MAX_IMAGE_AREA, RIFF_HEADER_SIZE, TAG_ALPH,
+    TAG_RIFF, TAG_SIZE, TAG_VP8, TAG_VP8L, TAG_VP8X, TAG_WEBP, VP8L_FRAME_HEADER_SIZE, VP8X_CHUNK_SIZE,
+    VP8_FRAME_HEADER_SIZE,
+};
+use crate::dec_webp::io_dec::{OutputAlphaFunc, OutputFunc};
+use crate::dec_webp::utils::{get_le24, get_le32, has_tag};
+use crate::dec_common::{VP8Io, VP8StatusCode, WebPCspMode, WebPDecBuffer};
+
+//------------------------------------------------------------------------------
+// Types
+
+/// `WebPBitstreamFeatures` of decode.h: features gathered from the bitstream.
+#[derive(Clone, Copy, Debug)]
+pub struct WebPBitstreamFeatures {
+    /// Width in pixels, as read from the bitstream.
+    pub width: usize,
+    /// Height in pixels, as read from the bitstream.
+    pub height: usize,
+    /// True if the bitstream contains an alpha channel.
+    pub has_alpha: bool,
+    /// True if the bitstream is an animation.
+    pub has_animation: bool,
+    /// 0 = undefined (/mixed), 1 = lossy, 2 = lossless
+    pub format: u32,
+}
+
+impl WebPBitstreamFeatures {
+    /// `DefaultFeatures`: everything zero.
+    pub fn new() -> WebPBitstreamFeatures {
+        WebPBitstreamFeatures { width: 0, height: 0, has_alpha: false, has_animation: false, format: 0 }
+    }
+}
+
+/// `WebPDecoderConfig` of decode.h, without `options` (they ask for nothing).
+/// `is_external_memory` is the C's `output.is_external_memory > 0`: the caller supplied
+/// `output.rgba` (whose length is the C's `output.u.RGBA.size`) and `output.stride`.
+#[derive(Clone, Debug)]
+pub struct WebPDecoderConfig {
+    /// Immutable bitstream features (optional)
+    pub input: WebPBitstreamFeatures,
+    /// Output buffer (can point to external mem)
+    pub output: WebPDecBuffer,
+    pub is_external_memory: bool,
+}
+
+impl WebPDecoderConfig {
+    /// `WebPInitDecoderConfig`.
+    pub fn new() -> WebPDecoderConfig {
+        WebPDecoderConfig { input: WebPBitstreamFeatures::new(), output: WebPDecBuffer::new(), is_external_memory: false }
+    }
+}
+
+/// `WebPDecParams` of webpi_dec.h: decoding output parameters. Transient internal object.
+///
+/// What differs from the C:
+/// - `output` is the buffer itself, not a pointer to it: `webp_decode` moves the buffer of the
+///   config in, and back out when it is done. `is_external_memory` goes with it (see
+///   `WebPDecoderConfig`).
+/// - `memory`, the scratch memory that `tmp_y`, `tmp_u` and `tmp_v` point into, is these three
+///   vectors.
+/// - `tmp_a` is not in the C: it keeps the last alpha row of a call of `put` for the next one,
+///   where the C steps back one row in the alpha plane (see `io_dec::emit_alpha_rgb`).
+/// - `emit` and `emit_alpha` are function pointers in the C, and enums here.
+/// - Not there: `options` (NULL or all zero), the rescalers, `emit_alpha_row`.
+#[derive(Clone, Debug)]
+pub struct WebPDecParams {
+    /// output buffer.
+    pub output: WebPDecBuffer,
+    pub is_external_memory: bool,
+    /// cache for the fancy upsampler
+    pub tmp_y: Vec<u8>,
+    pub tmp_u: Vec<u8>,
+    pub tmp_v: Vec<u8>,
+    pub tmp_a: Vec<u8>,
+    /// coordinate of the line that was last output
+    pub last_y: usize,
+    /// Precise reason for a setup() failure, VP8_STATUS_OK otherwise.
+    pub status: VP8StatusCode,
+    /// output RGB or YUV samples
+    pub emit: OutputFunc,
+    /// output alpha channel
+    pub emit_alpha: OutputAlphaFunc,
+}
+
+impl WebPDecParams {
+    /// `WebPResetDecParams`: everything zero.
+    pub fn new() -> WebPDecParams {
+        WebPDecParams {
+            output: WebPDecBuffer::new(),
+            is_external_memory: false,
+            tmp_y: Vec::new(),
+            tmp_u: Vec::new(),
+            tmp_v: Vec::new(),
+            tmp_a: Vec::new(),
+            last_y: 0,
+            status: VP8StatusCode::Ok,
+            emit: OutputFunc::Null,
+            emit_alpha: OutputAlphaFunc::Null,
+        }
+    }
+}
+
+/// `WebPHeaderStructure` of webpi_dec.h: structure storing a description of the RIFF headers.
+/// The C's `alpha_data` points into `data`; here it is the offset in `data`, or `None` for NULL.
+/// The C's `data_size` is `data.len()`.
+#[derive(Clone, Copy, Debug)]
+pub struct WebPHeaderStructure<'a> {
+    /// input buffer
+    pub data: &'a [u8],
+    /// true if all data is known to be available
+    pub have_all_data: bool,
+    /// offset to main data chunk (VP8 or VP8L)
+    pub offset: usize,
+    /// points to alpha chunk (if present)
+    pub alpha_data: Option<usize>,
+    /// alpha chunk size
+    pub alpha_data_size: usize,
+    /// VP8/VP8L compressed data size
+    pub compressed_size: usize,
+    /// size of the riff payload (or 0 if absent)
+    pub riff_size: usize,
+    /// true if a VP8L chunk is present
+    pub is_lossless: bool,
+}
+
+impl<'a> WebPHeaderStructure<'a> {
+    /// A structure that is all zero but for the input, as after the C's `memset`.
+    pub fn new(data: &'a [u8]) -> WebPHeaderStructure<'a> {
+        WebPHeaderStructure {
+            data: data,
+            have_all_data: false,
+            offset: 0,
+            alpha_data: None,
+            alpha_data_size: 0,
+            compressed_size: 0,
+            riff_size: 0,
+            is_lossless: false,
+        }
+    }
+}
+
+//------------------------------------------------------------------------------
+// Header parsing
+
+/// `ParseRIFF`: validates the RIFF container (if detected) and skips over it.
+/// If a RIFF container is detected, returns:
+///     VP8_STATUS_BITSTREAM_ERROR for invalid header,
+///     VP8_STATUS_NOT_ENOUGH_DATA for truncated data if have_all_data is true,
+/// and VP8_STATUS_OK otherwise.
+/// In case there are not enough bytes (partial RIFF container), return 0 for
+/// `*riff_size`. Else return the RIFF size extracted from the header.
+pub fn parse_riff(data: &[u8], pos: &mut usize, have_all_data: bool, riff_size: &mut usize) -> VP8StatusCode {
+    let data_size = data.len() - *pos;
+    *riff_size = 0; // Default: no RIFF present.
+    if data_size >= RIFF_HEADER_SIZE && has_tag(data, *pos, TAG_RIFF) {
+        if !has_tag(data, *pos + 8, TAG_WEBP) {
+            return VP8StatusCode::BitstreamError; // Wrong image file signature.
+        } else {
+            let size = get_le32(data, *pos + TAG_SIZE);
+            // Check that we have at least one chunk (i.e "WEBP" + "VP8?nnnn").
+            if (size as usize) < TAG_SIZE + CHUNK_HEADER_SIZE {
+                return VP8StatusCode::BitstreamError;
+            }
+            if size > MAX_CHUNK_PAYLOAD {
+                return VP8StatusCode::BitstreamError;
+            }
+            if have_all_data && ((size as usize) > data_size - CHUNK_HEADER_SIZE) {
+                return VP8StatusCode::NotEnoughData; // Truncated bitstream.
+            }
+            // We have a RIFF container. Skip it.
+            *riff_size = size as usize;
+            *pos += RIFF_HEADER_SIZE;
+        }
+    }
+    VP8StatusCode::Ok
+}
+
+/// `ParseVP8X`: validates the VP8X header and skips over it.
+/// Returns VP8_STATUS_BITSTREAM_ERROR for invalid VP8X header,
+///         VP8_STATUS_NOT_ENOUGH_DATA in case of insufficient data, and
+///         VP8_STATUS_OK otherwise.
+/// If a VP8X chunk is found, found_vp8x is set to true and `*width_ptr`,
+/// `*height_ptr` and `*flags_ptr` are set to the corresponding values extracted
+/// from the VP8X chunk.
+pub fn parse_vp8x(
+    data: &[u8],
+    pos: &mut usize,
+    found_vp8x: &mut bool,
+    width_ptr: &mut usize,
+    height_ptr: &mut usize,
+    flags_ptr: &mut u32,
+) -> VP8StatusCode {
+    let data_size = data.len() - *pos;
+
+    *found_vp8x = false;
+
+    if data_size < CHUNK_HEADER_SIZE {
+        return VP8StatusCode::NotEnoughData; // Insufficient data.
+    }
+
+    if has_tag(data, *pos, TAG_VP8X) {
+        let chunk_size = get_le32(data, *pos + TAG_SIZE) as usize;
+        // DEVIATION from libwebp, which wants exactly ten bytes here (../FINDINGS.md, 11). RFC 9649, 2.7: "Future
+        // specifications may add more fields. Unknown fields MUST be ignored." `demux.c` accepts a longer chunk too.
+        if chunk_size < VP8X_CHUNK_SIZE {
+            return VP8StatusCode::BitstreamError; // Wrong chunk size.
+        }
+        if chunk_size > (MAX_CHUNK_PAYLOAD as usize) {
+            return VP8StatusCode::BitstreamError; // Not a valid chunk size.
+        }
+        // With the fields that are not known, and the padding byte of an odd size.
+        let vp8x_size = CHUNK_HEADER_SIZE + chunk_size + chunk_size % 2;
+
+        // Verify if enough data is available to validate the VP8X chunk.
+        if data_size < vp8x_size {
+            return VP8StatusCode::NotEnoughData; // Insufficient data.
+        }
+        let flags = get_le32(data, *pos + 8);
+        let width = 1 + (get_le24(data, *pos + 12) as usize);
+        let height = 1 + (get_le24(data, *pos + 15) as usize);
+        if (width as u64) * (height as u64) >= MAX_IMAGE_AREA {
+            return VP8StatusCode::BitstreamError; // image is too large
+        }
+
+        *flags_ptr = flags;
+        *width_ptr = width;
+        *height_ptr = height;
+        // Skip over VP8X header bytes.
+        *pos += vp8x_size;
+        *found_vp8x = true;
+    }
+    VP8StatusCode::Ok
+}
+
+/// `ParseOptionalChunks`: skips to the next VP8/VP8L chunk header in the data given the size of
+/// the RIFF chunk `riff_size`.
+/// Returns VP8_STATUS_BITSTREAM_ERROR if any invalid chunk size is encountered,
+///         VP8_STATUS_NOT_ENOUGH_DATA in case of insufficient data, and
+///         VP8_STATUS_OK otherwise.
+/// If an alpha chunk is found, `*alpha_data` and `*alpha_size` are set appropriately:
+/// `*alpha_data` is the offset of the chunk's payload in `data`.
+pub fn parse_optional_chunks(
+    data: &[u8],
+    pos: &mut usize,
+    riff_size: usize,
+    alpha_data: &mut Option<usize>,
+    alpha_size: &mut usize,
+) -> VP8StatusCode {
+    // The C's `buf` and `buf_size` are `data[buf..]` and `data.len() - buf`.
+    let mut buf = *pos;
+    // DEVIATION from libwebp, which takes the 'VP8X' chunk for 18 bytes: what counts is "WEBP" and the whole chunk, all
+    // that is before `pos` but the first 8 bytes. (Without a RIFF header `riff_size` is 0, and the sum is not used.)
+    let mut total_size: u64 = if *pos < 8 { 0 } else { (*pos - 8) as u64 };
+
+    *alpha_data = None;
+    *alpha_size = 0;
+
+    'chunks: loop {
+        *pos = buf;
+        let buf_size = data.len() - buf;
+
+        if buf_size < CHUNK_HEADER_SIZE {
+            // Insufficient data.
+            return VP8StatusCode::NotEnoughData;
+        }
+
+        let chunk_size = get_le32(data, buf + TAG_SIZE);
+        if chunk_size > MAX_CHUNK_PAYLOAD {
+            return VP8StatusCode::BitstreamError; // Not a valid chunk size.
+        }
+        // For odd-sized chunk-payload, there's one byte padding at the end.
+        // chunk_size with padding
+        let disk_chunk_size = ((CHUNK_HEADER_SIZE as u32) + chunk_size + 1) & !1u32;
+        total_size += disk_chunk_size as u64;
+
+        // Check that total bytes skipped so far does not exceed riff_size.
+        if riff_size > 0 && (total_size > (riff_size as u64)) {
+            return VP8StatusCode::BitstreamError; // Not a valid chunk size.
+        }
+
+        // Start of a (possibly incomplete) VP8/VP8L chunk implies that we have
+        // parsed all the optional chunks.
+        // Note: This check must occur before the check 'buf_size < disk_chunk_size'
+        // below to allow incomplete VP8/VP8L chunks.
+        if has_tag(data, buf, TAG_VP8) || has_tag(data, buf, TAG_VP8L) {
+            return VP8StatusCode::Ok;
+        }
+
+        if buf_size < (disk_chunk_size as usize) {
+            // Insufficient data.
+            return VP8StatusCode::NotEnoughData;
+        }
+
+        if has_tag(data, buf, TAG_ALPH) {
+            // A valid ALPH header.
+            *alpha_data = Some(buf + CHUNK_HEADER_SIZE);
+            *alpha_size = chunk_size as usize;
+        }
+
+        // We have a full and valid chunk; skip it.
+        buf += disk_chunk_size as usize;
+    }
+}
+
+/// `ParseVP8Header`: validates the VP8/VP8L Header ("VP8 nnnn" or "VP8L nnnn") and skips over
+/// it.
+/// Returns VP8_STATUS_BITSTREAM_ERROR for invalid (chunk larger than riff_size) VP8/VP8L header,
+///         VP8_STATUS_NOT_ENOUGH_DATA in case of insufficient data, and
+///         VP8_STATUS_OK otherwise.
+/// If a VP8/VP8L chunk is found, `*chunk_size` is set to the total number of bytes extracted
+/// from the VP8/VP8L chunk header.
+/// The flag `*is_lossless` is set to 1 in case of VP8L chunk / raw VP8L data.
+/// There must be `TAG_SIZE` bytes at `data[*pos..]`: that is what the two comparisons need.
+pub fn parse_vp8_header(
+    data: &[u8],
+    pos: &mut usize,
+    have_all_data: bool,
+    riff_size: usize,
+    chunk_size: &mut usize,
+    is_lossless: &mut bool,
+) -> VP8StatusCode {
+    let data_size = data.len() - *pos;
+    let is_vp8 = has_tag(data, *pos, TAG_VP8);
+    let is_vp8l = has_tag(data, *pos, TAG_VP8L);
+    let minimal_size = TAG_SIZE + CHUNK_HEADER_SIZE; // "WEBP" + "VP8 nnnn" OR
+                                                     // "WEBP" + "VP8Lnnnn"
+
+    if data_size < CHUNK_HEADER_SIZE {
+        return VP8StatusCode::NotEnoughData; // Insufficient data.
+    }
+
+    if is_vp8 || is_vp8l {
+        // Bitstream contains VP8/VP8L header.
+        let size = get_le32(data, *pos + TAG_SIZE) as usize;
+        if (riff_size >= minimal_size) && (size > riff_size - minimal_size) {
+            return VP8StatusCode::BitstreamError; // Inconsistent size information.
+        }
+        if have_all_data && (size > data_size - CHUNK_HEADER_SIZE) {
+            return VP8StatusCode::NotEnoughData; // Truncated bitstream.
+        }
+        // Skip over CHUNK_HEADER_SIZE bytes from VP8/VP8L Header.
+        *chunk_size = size;
+        *pos += CHUNK_HEADER_SIZE;
+        *is_lossless = is_vp8l;
+    } else {
+        // Raw VP8/VP8L bitstream (no header).
+        *is_lossless = crate::dec_vp8l::vp8l_check_signature(&data[*pos..]);
+        *chunk_size = if have_all_data { data_size } else { CHUNK_SIZE_UNKNOWN };
+    }
+
+    VP8StatusCode::Ok
+}
+
+//------------------------------------------------------------------------------
+
+/// `status == VP8_STATUS_OK`, by a `match`. (In the Rust dialect `==` on an enum goes through a
+/// trait without a contract, so a proof learns nothing from it.)
+fn status_is_ok(status: VP8StatusCode) -> bool {
+    match status {
+        VP8StatusCode::Ok => true,
+        _ => false,
+    }
+}
+
+/// `status == VP8_STATUS_NOT_ENOUGH_DATA`, by a `match`.
+fn status_is_not_enough_data(status: VP8StatusCode) -> bool {
+    match status {
+        VP8StatusCode::NotEnoughData => true,
+        _ => false,
+    }
+}
+
+/// The end of `ParseHeadersInternal`, from its label `ReturnWidthHeight`: every `goto` of the C
+/// is a call of this function.
+fn return_width_height(
+    status: VP8StatusCode,
+    found_vp8x: bool,
+    headers_is_null: bool,
+    has_alpha_data: bool,
+    image_width: usize,
+    image_height: usize,
+    features: &mut WebPBitstreamFeatures,
+) -> VP8StatusCode {
+    if status_is_ok(status) || (status_is_not_enough_data(status) && found_vp8x && headers_is_null) {
+        // If the data did not contain a VP8X/VP8L chunk the only definitive way
+        // to set this is by looking for alpha data (from an ALPH chunk).
+        features.has_alpha |= has_alpha_data;
+        features.width = image_width;
+        features.height = image_height;
+        VP8StatusCode::Ok
+    } else {
+        status
+    }
+}
+
+/// `ParseHeadersInternal`: fetch `*width`, `*height`, `*has_alpha` and fill out `headers` based
+/// on `data`. If `headers` is `None` only the minimal amount will be read to fetch the
+/// remaining parameters. If `headers` is given this function will attempt to locate both alpha
+/// data (with or without a VP8X chunk) and the bitstream chunk (VP8/VP8L).
+/// Note: The following chunk sequences (before the raw VP8/VP8L data) are considered valid by
+/// this function:
+/// RIFF + VP8(L)
+/// RIFF + VP8X + (optional chunks) + VP8(L)
+/// ALPH + VP8 <-- Not a valid WebP format: only allowed for internal purpose.
+/// VP8(L)     <-- Not a valid WebP format: only allowed for internal purpose.
+///
+/// The C's five output pointers `width`, `height`, `has_alpha`, `has_animation` and `format`,
+/// each of which may be NULL, are the fields of `features` here. `WebPParseHeaders`, which
+/// passes NULL for all but `has_animation`, gives a scratch structure. As in the C, a field is
+/// written only where the C writes through its pointer, so after an error some are set and
+/// some are not.
+pub fn parse_headers_internal<'a>(
+    data_param: &'a [u8],
+    features: &mut WebPBitstreamFeatures,
+    headers: Option<&mut WebPHeaderStructure<'a>>,
+) -> VP8StatusCode {
+    let data = data_param;
+    // The C's `data` and `data_size` are `data[pos..]` and `data.len() - pos`.
+    let mut pos: usize = 0;
+    let mut canvas_width: usize = 0;
+    let mut canvas_height: usize = 0;
+    let mut image_width: usize;
+    let mut image_height: usize;
+    let mut found_vp8x = false;
+    let animation_present: bool;
+    let headers_is_null = headers.is_none();
+    let have_all_data = match &headers {
+        Some(h) => h.have_all_data,
+        None => false,
+    };
+
+    let mut status: VP8StatusCode;
+
+    if data.len() < RIFF_HEADER_SIZE {
+        return VP8StatusCode::NotEnoughData;
+    }
+    let mut hdrs = WebPHeaderStructure::new(data);
+
+    // Skip over RIFF header.
+    status = parse_riff(data, &mut pos, have_all_data, &mut hdrs.riff_size);
+    if !status_is_ok(status) {
+        return status; // Wrong RIFF header / insufficient data.
+    }
+    let found_riff = hdrs.riff_size > 0;
+
+    // Skip over VP8X.
+    {
+        let mut flags: u32 = 0;
+        status = parse_vp8x(data, &mut pos, &mut found_vp8x, &mut canvas_width, &mut canvas_height, &mut flags);
+        if !status_is_ok(status) {
+            return status; // Wrong VP8X / insufficient data.
+        }
+        animation_present = (flags & ANIMATION_FLAG) != 0;
+        if !found_riff && found_vp8x {
+            // Note: This restriction may be removed in the future, if it becomes
+            // necessary to send VP8X chunk to the decoder.
+            return VP8StatusCode::BitstreamError;
+        }
+        features.has_alpha = (flags & ALPHA_FLAG) != 0;
+        features.has_animation = animation_present;
+        features.format = 0; // default = undefined
+
+        image_width = canvas_width;
+        image_height = canvas_height;
+        if found_vp8x && animation_present && headers_is_null {
+            status = VP8StatusCode::Ok;
+            // Just return features from VP8X header.
+            return return_width_height(
+                status,
+                found_vp8x,
+                headers_is_null,
+                hdrs.alpha_data.is_some(),
+                image_width,
+                image_height,
+                features,
+            );
+        }
+        // For the proofs: what is known of a file that the specification accepts, here.
+        ;
+    }
+
+    if data.len() - pos < TAG_SIZE {
+        status = VP8StatusCode::NotEnoughData;
+        return return_width_height(
+            status,
+            found_vp8x,
+            headers_is_null,
+            hdrs.alpha_data.is_some(),
+            image_width,
+            image_height,
+            features,
+        );
+    }
+
+    // Skip over optional chunks if data started with "RIFF + VP8X" or "ALPH".
+    if (found_riff && found_vp8x) || (!found_riff && !found_vp8x && has_tag(data, pos, TAG_ALPH)) {
+        let mut local_alpha_data_size: usize = 0;
+        let mut local_alpha_data: Option<usize> = None;
+        status =
+            parse_optional_chunks(data, &mut pos, hdrs.riff_size, &mut local_alpha_data, &mut local_alpha_data_size);
+        hdrs.alpha_data = local_alpha_data;
+        hdrs.alpha_data_size = local_alpha_data_size;
+        if !status_is_ok(status) {
+            // Invalid chunk size / insufficient data.
+            return return_width_height(
+                status,
+                found_vp8x,
+                headers_is_null,
+                hdrs.alpha_data.is_some(),
+                image_width,
+                image_height,
+                features,
+            );
+        }
+    }
+
+    // For the proofs: the cursor is at the header of the specification's bitstream chunk.
+    ;
+
+    // Skip over VP8/VP8L header.
+    status =
+        parse_vp8_header(data, &mut pos, have_all_data, hdrs.riff_size, &mut hdrs.compressed_size, &mut hdrs.is_lossless);
+    if !status_is_ok(status) {
+        // Wrong VP8/VP8L chunk-header / insufficient data.
+        return return_width_height(
+            status,
+            found_vp8x,
+            headers_is_null,
+            hdrs.alpha_data.is_some(),
+            image_width,
+            image_height,
+            features,
+        );
+    }
+    if hdrs.compressed_size != CHUNK_SIZE_UNKNOWN && hdrs.compressed_size > (MAX_CHUNK_PAYLOAD as usize) {
+        return VP8StatusCode::BitstreamError;
+    }
+
+    if !animation_present {
+        features.format = if hdrs.is_lossless { 2 } else { 1 };
+    }
+
+    // For the proofs: `data[pos..]` starts at the payload of the specification's bitstream chunk,
+    // and `hdrs` describes that chunk and the specification's alpha chunk. So the two calls below
+    // are `vp8_get_info` on (the file from) the specification's 'VP8 ' payload with its size, and
+    // `vp8l_get_info` on (the file from) the specification's 'VP8L' payload.
+    ;
+
+    if !hdrs.is_lossless {
+        if data.len() - pos < VP8_FRAME_HEADER_SIZE {
+            status = VP8StatusCode::NotEnoughData;
+            return return_width_height(
+                status,
+                found_vp8x,
+                headers_is_null,
+                hdrs.alpha_data.is_some(),
+                image_width,
+                image_height,
+                features,
+            );
+        }
+        // Validates raw VP8 data.
+        match crate::dec_vp8::vp8_get_info(&data[pos..], hdrs.compressed_size) {
+            Some((w, h)) => {
+                image_width = w;
+                image_height = h;
+            }
+            None => {
+                return VP8StatusCode::BitstreamError;
+            }
+        }
+    } else {
+        if data.len() - pos < VP8L_FRAME_HEADER_SIZE {
+            status = VP8StatusCode::NotEnoughData;
+            return return_width_height(
+                status,
+                found_vp8x,
+                headers_is_null,
+                hdrs.alpha_data.is_some(),
+                image_width,
+                image_height,
+                features,
+            );
+        }
+        // Validates raw VP8L data.
+        match crate::dec_vp8l::vp8l_get_info(&data[pos..]) {
+            Some((w, h, a)) => {
+                image_width = w;
+                image_height = h;
+                features.has_alpha = a;
+            }
+            None => {
+                return VP8StatusCode::BitstreamError;
+            }
+        }
+    }
+    // Validates image size coherency.
+    if found_vp8x {
+        if canvas_width != image_width || canvas_height != image_height {
+            return VP8StatusCode::BitstreamError;
+        }
+    }
+    if let Some(h) = headers {
+        // The C copies the local structure, whose `have_all_data` is 0.
+        *h = hdrs;
+        h.offset = pos;
+    }
+    return_width_height(
+        status,
+        found_vp8x,
+        headers_is_null,
+        hdrs.alpha_data.is_some(),
+        image_width,
+        image_height,
+        features,
+    )
+}
+
+/// `WebPParseHeaders`: skips over all valid chunks prior to the first VP8/VP8L frame header.
+/// Returns: VP8_STATUS_OK, VP8_STATUS_BITSTREAM_ERROR (invalid header/chunk),
+/// VP8_STATUS_NOT_ENOUGH_DATA (partial input) or VP8_STATUS_UNSUPPORTED_FEATURE
+/// in the case of non-decodable features (animation for instance).
+/// In `headers`, compressed_size, offset, alpha_data, alpha_size, and lossless
+/// fields are updated appropriately upon success.
+pub fn webp_parse_headers<'a>(headers: &mut WebPHeaderStructure<'a>) -> VP8StatusCode {
+    // fill out headers, ignore width/height/has_alpha.
+    let mut features = WebPBitstreamFeatures::new();
+    let data = headers.data;
+    let mut status = parse_headers_internal(data, &mut features, Some(headers));
+    if status_is_ok(status) || status_is_not_enough_data(status) {
+        // The WebPDemux API + libwebp can be used to decode individual
+        // uncomposited frames or the WebPAnimDecoder can be used to fully
+        // reconstruct them (see webp/demux.h).
+        if features.has_animation {
+            status = VP8StatusCode::UnsupportedFeature;
+        }
+    }
+    status
+}
+
+//------------------------------------------------------------------------------
+// "Into" decoding variants
+
+/// `DecodeInto`: main flow.
+///
+/// The C's `io.data` and `io.data_size` are the slice `io_data` here. It goes to
+/// `vp8_get_headers` or to `vp8l_decode_header`.
+/// `WebPInitCustomIo(params, &io)` plugs in the hooks of `io_dec.c`; here
+/// `params` is the hooks (`impl VP8IoHooks for WebPDecParams`), and goes to `vp8_decode`. The
+/// lossless decoder calls no hook and takes the output buffer.
+pub fn decode_into(data: &[u8], params: &mut WebPDecParams) -> VP8StatusCode {
+    let mut status: VP8StatusCode;
+    let mut headers = WebPHeaderStructure::new(data);
+    headers.have_all_data = true;
+    status = webp_parse_headers(&mut headers); // Process Pre-VP8 chunks.
+    if !status_is_ok(status) {
+        return status;
+    }
+
+    let mut io = VP8Io::new();
+
+    // The data ends where the 'VP8 ' or 'VP8L' chunk ends, as in RFC 9649. (libwebp handed on all
+    // the bytes to the end of the input before its commit c3fe5bb6: ../FINDINGS.md, 9.)
+    ;
+    let io_data = &data[headers.offset..headers.offset + headers.compressed_size];
+    ;
+
+    if !headers.is_lossless {
+        let mut dec = crate::dec_vp8::VP8Decoder::new();
+        dec.alpha_data = match headers.alpha_data {
+            Some(start) => Some(&data[start..start + headers.alpha_data_size]),
+            None => None,
+        };
+        ;
+
+        // Decode bitstream header, update io->width/io->height.
+        if !crate::dec_vp8::vp8_get_headers(&mut dec, &mut io, io_data) {
+            status = dec.status; // An error occurred. Grab error status.
+        } else {
+            // Allocate/check output buffers.
+            status = webp_allocate_dec_buffer(io.width, io.height, &mut params.output, params.is_external_memory);
+            if status_is_ok(status) {
+                // Decode
+                // (no threads: mt_method is 0; no dithering: VP8InitDithering does nothing)
+                if !crate::dec_vp8::vp8_decode(&mut dec, &mut io, params) {
+                    status = if !status_is_ok(params.status) { params.status } else { dec.status };
+                }
+            }
+        }
+    } else {
+        let mut dec = crate::dec_vp8l::VP8LDecoder::new();
+        if !crate::dec_vp8l::vp8l_decode_header(&mut dec, io_data, &mut io) {
+            status = dec.status; // An error occurred. Grab error status.
+        } else {
+            // Allocate/check output buffers.
+            status = webp_allocate_dec_buffer(io.width, io.height, &mut params.output, params.is_external_memory);
+            if status_is_ok(status) {
+                // Decode
+                if !crate::dec_vp8l::vp8l_decode_image(&mut dec, &mut io, &mut params.output) {
+                    status = dec.status;
+                }
+            }
+        }
+    }
+
+    if !status_is_ok(status) {
+        webp_free_dec_buffer(&mut params.output, params.is_external_memory);
+    }
+    // (else, with options->flip: WebPFlipBuffer)
+    status
+}
+
+//------------------------------------------------------------------------------
+
+/// `GetFeatures`. A slice is never NULL, so there is no VP8_STATUS_INVALID_PARAM here.
+pub fn get_features(data: &[u8], features: &mut WebPBitstreamFeatures) -> VP8StatusCode {
+    *features = WebPBitstreamFeatures::new();
+
+    // Only parse enough of the data to retrieve the features.
+    parse_headers_internal(data, features, None)
+}
+
+//------------------------------------------------------------------------------
+// WebPGetInfo()
+
+/// `WebPGetInfo`: retrieves basic header information: width, height. Returns `None` in case of
+/// formatting error (the C returns false).
+pub fn webp_get_info(data: &[u8]) -> Option<(usize, usize)> {
+    let mut features = WebPBitstreamFeatures::new();
+
+    if !status_is_ok(get_features(data, &mut features)) {
+        return None;
+    }
+
+    Some((features.width, features.height))
+}
+
+//------------------------------------------------------------------------------
+// Advance decoding API
+
+/// `WebPGetFeatures` (`WebPGetFeaturesInternal`): retrieves features from the bitstream.
+/// Returns VP8_STATUS_OK when the features are successfully retrieved. Returns
+/// VP8_STATUS_NOT_ENOUGH_DATA when more data is needed to retrieve the features from headers.
+/// Returns error in other cases.
+pub fn webp_get_features(data: &[u8], features: &mut WebPBitstreamFeatures) -> VP8StatusCode {
+    get_features(data, features)
+}
+
+/// `WebPDecode`: non-incremental version. This version decodes the full data at once, taking
+/// `config` into account. Returns decoding status (which should be VP8_STATUS_OK if the
+/// decoding was successful).
+///
+/// The port writes `MODE_RGBA` only: for any other `config.output.colorspace` it returns
+/// VP8_STATUS_INVALID_PARAM, where the C would decode.
+pub fn webp_decode(data: &[u8], config: &mut WebPDecoderConfig) -> VP8StatusCode {
+    let mut status: VP8StatusCode;
+
+    match config.output.colorspace {
+        WebPCspMode::Rgba => {}
+        WebPCspMode::Bgra => {
+            return VP8StatusCode::InvalidParam; // not ported
+        }
+    }
+
+    status = get_features(data, &mut config.input);
+    if !status_is_ok(status) {
+        if status_is_not_enough_data(status) {
+            return VP8StatusCode::BitstreamError; // Not-enough-data treated as error.
+        }
+        return status;
+    }
+
+    let mut params = WebPDecParams::new();
+    // params.options = &config->options: all zero, not ported.
+    // params.output = &config->output: the buffer moves in here, and back below.
+    std::mem::swap(&mut params.output, &mut config.output);
+    params.is_external_memory = config.is_external_memory;
+    // (WebPAvoidSlowMemory is false: MODE_RGBA is not a premultiplied mode)
+    status = decode_into(data, &mut params);
+    std::mem::swap(&mut params.output, &mut config.output);
+
+    status
+}
+
+/// What `tools/ref_decode still` does, and `WebPDecodeRGBA` with a status: `WebPGetFeatures`,
+/// and if that is VP8_STATUS_OK, `WebPDecode` with a fresh config into `MODE_RGBA`. Gives the
+/// buffer (`width`, `height`, and `height` rows of `stride` bytes in `rgba`), or the status of
+/// the step that failed.
+pub fn webp_decode_rgba(data: &[u8]) -> Result<WebPDecBuffer, VP8StatusCode> {
+    let mut config = WebPDecoderConfig::new();
+    let mut status = webp_get_features(data, &mut config.input);
+    if status_is_ok(status) {
+        config.output.colorspace = WebPCspMode::Rgba;
+        status = webp_decode(data, &mut config);
+    }
+    if !status_is_ok(status) {
+        return Err(status);
+    }
+    Ok(config.output)
+}

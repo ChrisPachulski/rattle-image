@@ -7,16 +7,16 @@ cc_library(
     name = "avx2",
     srcs = glob(["c/*_avx2.c"]),
     copts = [
+        "-O2",
         "-fvisibility=hidden",
         "-mavx2",
-        "-mpclmul",
     ],
 )
 
 cc_library(
     name = "cpu",
     srcs = ["c/cpu.c"],
-    copts = ["-fvisibility=hidden"],
+    copts = ["-O2", "-fvisibility=hidden"],
 )
 
 rattle_library(
@@ -31,8 +31,8 @@ rattle_library(
     proved = False,
     visibility = ["//visibility:public"],
     deps = [
+        "//core:rattle_image_core",
         "@rattle//library/std",
-        "@rattle_flate2//:rattle_flate2",
     ],
 )
 

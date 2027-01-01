@@ -35,6 +35,10 @@ impl Checksum {
         }
     }
 
+    pub fn value(&self) -> u64 {
+        self.state
+    }
+
     pub fn add(&mut self, value: u64) {
         self.state = (self.state.rotate_left(23) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     }

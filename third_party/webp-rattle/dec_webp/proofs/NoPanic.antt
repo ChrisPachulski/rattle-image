@@ -1,0 +1,89 @@
+from RattleGenerated.Prelude use ThisTarget
+mod NoPanic ⦃this_target : ThisTarget⦄ where
+
+-- `decode_into` gives `vp8_decode` the whole picture, with sizes that the alpha decoder can take.
+
+from Rattle.dec_webp.crate.needs use
+    webp_dec-decode_into-returns-clause-long-goal, webp_dec-decode_into-vp8_decode-requires-clause-alpha-goal
+from Rattle.dec_webp.types use webp_dec-WebPDecParams as Params
+from RattleGenerated.Prelude use [], cond, true, inl, inr, length, refl, take, ◌+◌, ◌/◌, ◌≡◌, ◌≤◌
+from native.List use length-drop, length-take
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dec_vp8.specs.SafeAlphaRows use sizes_few, state_same
+from Rattle.dec_vp8l.specs.SafeAlpha use StateHeld
+from Rattle.dec_webp.specs.Buffer use allocated_holds
+
+pub webp_dec-decode_into-vp8_decode-requires-clause-alpha {𝓁} : webp_dec-decode_into-vp8_decode-requires-clause-alpha-goal {𝓁}
+webp_dec-decode_into-vp8_decode-requires-clause-alpha known A is =
+    let H = known.vp8_get_headers.ensures in
+    let ok = known.if-not-vp8_get_headers.is in
+    let D = known.borrow-vp8_get_headers.new in
+    let io = known.borrow-vp8_get_headers-then-not-is_lossless.new in
+    let G = H.given ok in
+    let F = sizes_few known.checked_subslice-io_data.result.now D (H.sizes ok) in
+    let B = allocated_holds io.width io.height known.args.params.old.is_external_memory known.args.params.old.output
+        known.borrow-webp_allocate_dec_buffer.new known.webp_allocate_dec_buffer-status.result
+        known.webp_allocate_dec_buffer-status.ensures.allocates
+        (known.status_is_ok-else-not-vp8_get_headers.ensures.yes known.if-status_is_ok.is) in
+    let W : io.width ≡ D.pic_hdr.width = ap (λ i. i.width) G in
+    let Y : io.height ≡ D.pic_hdr.height = ap (λ i. i.height) G in
+    ( H.ready ok
+    , omega (W, B.3.0, B.2, F.0, F.1, Y)
+    , (ap (λ i. i.crop_top) G, ap (λ i. i.crop_bottom) G ∙ sym Y)
+    , F.2 ∙ ap (λ h. (h + 15) / 16) (sym Y)
+    , subst (λ s. StateHeld s A.now io 0) (sym H.state) (known.new-dec.ensures.held A.now io)
+    , (λ io' h' sets. let Z = sets.2 in (Z.0, Z.1, Z.3 ∙ sym (ap (λ i. i.crop_top) G), Z.5 ∙ Y ∙ sym (ap (λ i. i.crop_bottom) G)))
+    , elim known.match-alpha_data.branch [
+        inl way ↦
+          let one : A ≡ way.checked_subslice.result = grind (sym is ∙ H.alpha ∙ way.value-is) in
+          let cut = ap (λ a. length a.now) one ∙ ap length way.checked_subslice.ensures.picks in
+          let d = known.args.data.now in
+          let hi = way.in-Some.field-0 + known.borrow-webp_parse_headers.new.alpha_data_size in
+          omega (cut, length-drop way.in-Some.field-0 (take hi d), length-take hi d, known.requires.small)
+      | inr way ↦ absurd (grind (sym is ∙ H.alpha ∙ way.value-is))
+      ] )
+
+-- The caller's memory stays as long as it was, whatever the status.
+pub webp_dec-decode_into-returns-clause-long {𝓁} : webp_dec-decode_into-returns-clause-long-goal {𝓁}
+webp_dec-decode_into-returns-clause-long known ext =
+    let P = known.args.params.old in
+    let Same : Params → Type 0 = λ p. (length p.output.rgba ≡ length P.output.rgba) × (p.is_external_memory ≡ true) in
+    let whole : Same known.if-not-is_lossless.params =
+        elim known.if-not-is_lossless.branch [
+          inl lossy ↦
+            subst Same (sym (lossy.params-is))
+              (elim lossy.if-not-vp8_get_headers.branch [
+                inl way ↦ subst Same (sym way.params-is) (refl, ext)
+              | inr way ↦
+                  let M = way.webp_allocate_dec_buffer-status.ensures.kept ext in
+                  subst Same (sym way.params-is)
+                    (elim way.if-status_is_ok.branch [
+                      inl u ↦
+                        let Z = u.vp8_decode.ensures.size in
+                        subst Same (sym u.params-is) (ap (λ z. z.0) Z ∙ ap length M.0, ap (λ z. z.1) Z ∙ ext)
+                    | inr u ↦ subst Same (sym u.params-is) (ap length M.0, ext)
+                    ])
+              ])
+        | inr lossless ↦
+            let N = lossless.if-not-vp8l_decode_header in
+            subst Same (sym lossless.params-is)
+              ( elim N.branch [
+                  inl way ↦ ap (λ o. length o.rgba) way.params-output-is
+                | inr way ↦
+                    let M = way.webp_allocate_dec_buffer-status-else-not-vp8l_decode_header.ensures.kept ext in
+                    ap (λ o. length o.rgba) way.params-output-is
+                    ∙ elim way.if-status_is_ok-else-not-vp8l_decode_header.branch [
+                        inl u ↦ ap (λ o. length o.rgba) u.params-output-is ∙ u.vp8l_decode_image.ensures.long ∙ ap length M.0
+                      | inr u ↦ ap (λ o. length o.rgba) u.params-output-is ∙ ap length M.0
+                      ]
+                ]
+              , ext )
+        ] in
+    ap (λ p. length p.output.rgba) known.end-params
+    ∙ elim known.if-not-status_is_ok-2.branch [
+        inl way ↦
+          ap (λ o. length o.rgba) (way.params-output-is ∙ way.webp_free_dec_buffer.ensures.exact
+            ∙ ap (λ b. cond b known.if-not-is_lossless.params.output (record known.if-not-is_lossless.params.output { rgba = [] })) whole.1)
+          ∙ whole.0
+      | inr way ↦ ap (λ o. length o.rgba) way.params-output-is ∙ whole.0
+      ]

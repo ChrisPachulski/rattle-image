@@ -1,7 +1,8 @@
-//! The JPEG decoder of rattle_image against image 0.25.10 with zune-jpeg 0.5.15.
+//! The JPEG decoder of rattle_image against image 0.25.10 with zune-jpeg 0.5.19.
 
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 use oracle_image::images::{Counts, compare, guarded, length, picture};
+use oracle_image::jpegs::{damage_segments, lossless, sequential};
 use oracle_image::{Random, mutate};
 
 /// A TIFF header with one entry: the orientation.
@@ -143,6 +144,81 @@ fn file(random: &mut Random) -> (Vec<u8>, String) {
     }
 }
 
+fn damage(random: &mut Random, bytes: &[u8]) -> Vec<u8> {
+    let mut broken = match random.below(4) {
+        0 => damage_segments(random, bytes),
+        _ => mutate(random, bytes),
+    };
+    if random.chance(4) {
+        broken = mutate(random, &broken);
+    }
+    broken
+}
+
+/// Kinds of files that no encoder makes, and what is left of them after damage.
+fn test_written_files(seed: u64, name: &str, write: impl Fn(&mut Random) -> Vec<u8>) {
+    let files: u64 = std::env::var("FILES").map_or(30_000, |n| n.parse().unwrap());
+    let mut random = Random::new(seed);
+    let mut whole = Counts::default();
+    let mut damaged = Counts::default();
+    for i in 0..files {
+        let bytes = write(&mut random);
+        compare(&mut whole, &bytes, || format!("{i} {name}"));
+        for _ in 0..3 {
+            let broken = damage(&mut random, &bytes);
+            compare(&mut damaged, &broken, || format!("{i} damaged {name}"));
+        }
+    }
+    println!("{name}, seed {seed}, {files} files: whole {whole:?}, damaged {damaged:?}");
+    assert!(whole.accepted > files / 2);
+}
+
+#[test]
+fn lossless_files() {
+    test_written_files(43, "lossless", |random| {
+        let (w, h) = (length(random), length(random));
+        let channels = if random.chance(2) { 1 } else { 3 };
+        let samples = picture(random, w, h, channels);
+        lossless(random, &samples, w, h)
+    });
+}
+
+#[test]
+fn any_order_of_scans() {
+    test_written_files(44, "sequential", |random| {
+        let (w, h) = (length(random), length(random));
+        let count = [1, 2, 3, 3, 3, 4][random.below(6) as usize];
+        sequential(random, w, h, count)
+    });
+}
+
+/// Small files cut after every byte, with and without a marker for the end.
+#[test]
+fn files_cut_anywhere() {
+    const SEED: u64 = 45;
+    let files: u64 = std::env::var("FILES").map_or(30_000, |n| n.parse().unwrap()) / 100;
+    let mut random = Random::new(SEED);
+    let mut counts = Counts::default();
+    for i in 0..files {
+        let (bytes, name) = match random.below(4) {
+            0 => {
+                let (w, h) = (random.range(1, 40) as u32, random.range(1, 40) as u32);
+                (sequential(&mut random, w, h, 3), "sequential".to_owned())
+            }
+            _ => file(&mut random),
+        };
+        // Of large files only some places.
+        let step = bytes.len() / 1500 + 1;
+        for len in (0..bytes.len()).step_by(step) {
+            let mut cut = bytes[..len].to_vec();
+            compare(&mut counts, &cut, || format!("{i} {name} cut after {len}"));
+            cut.extend([0xff, 0xd9]);
+            compare(&mut counts, &cut, || format!("{i} {name} ended after {len}"));
+        }
+    }
+    println!("cut, seed {SEED}, {files} files: {counts:?}");
+}
+
 #[test]
 fn decodes_the_same_pixels() {
     const SEED: u64 = 41;
@@ -154,10 +230,7 @@ fn decodes_the_same_pixels() {
         let (bytes, name) = file(&mut random);
         compare(&mut whole, &bytes, || format!("{i} {name}"));
         for _ in 0..3 {
-            let mut broken = mutate(&mut random, &bytes);
-            if random.chance(4) {
-                broken = mutate(&mut random, &broken);
-            }
+            let broken = damage(&mut random, &bytes);
             compare(&mut damaged, &broken, || format!("{i} damaged {name}"));
         }
     }

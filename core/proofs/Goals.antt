@@ -1,0 +1,146 @@
+-- The goals that the default tactic leaves open.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.rattle_image_core.crate.proofs.FilterLaws use
+    at-end-zero, at-is, before-first, before-is, done-all, done-plain, done-step, half, paeth-first
+from Rattle.rattle_image_core.specs.Filters use Undone, added, at, before, paeth
+from Rattle.rattle_image_core.types use png-filter-Filter as Filter
+use Rattle.rattle_image_core.crate.needs as needs
+from native.List use get_elem?, length, length-append, length-set
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+ap-row : (P : List ℕ → Type 0) {new old : List ℕ} → new ≡ old → P old → P new
+ap-row P is holds = subst P (sym is) holds
+
+after : {size i len : ℕ} → (size ≤ i) ⊎ (len ≤ i) → i < len → size ≤ i
+after (inl past) _ = past
+after (inr past) inside = absurd (omega only (past, inside))
+
+pub png-filter-undo_sub-bytes-preserved : needs.png-filter-undo_sub-bytes-preserved-goal {𝓁}
+png-filter-undo_sub-bytes-preserved known =
+    let row = known.bytes.row in
+    let i = known.bytes.i in
+    (omega only (known.bytes.invariant.0, known.i.is), λ above.
+      done-step Filter.Sub known.args.size above known.args.row.old row i
+        known.requires (known.bytes.invariant.1 above) known.element-row.is
+        (known.wrapping_add-row.ensures.value
+          ∙ ap (λ it. (known.element-row.value + it) % 256)
+              (sym (before-is known.args.size row i known.bytes.invariant.0 known.element-row-2.is)))
+        (length-set row i _) known.i.is)
+
+pub png-filter-undo_sub-returns : needs.png-filter-undo_sub-returns-goal {𝓁}
+png-filter-undo_sub-returns known = λ above.
+    ap-row (Undone Filter.Sub known.args.size above known.args.row.old) known.end-row
+      (done-all Filter.Sub known.args.size above known.args.row.old known.bytes.row known.bytes.i
+        (known.bytes.invariant.1 above) (omega only (known.bytes-test.is, known.len.ensures.value)))
+
+pub png-filter-undo_up-bytes-preserved : needs.png-filter-undo_up-bytes-preserved-goal {𝓁}
+png-filter-undo_up-bytes-preserved known = λ size some-size.
+    done-step Filter.Up size known.args.above.now known.args.row.old known.bytes.row known.bytes.i
+      some-size (known.bytes.invariant size some-size) known.element-row.is
+      (known.wrapping_add-row.ensures.value
+        ∙ ap (λ it. (known.element-row.value + it) % 256) (sym (at-is known.args.above.now known.bytes.i known.element-above.is)))
+      (length-set known.bytes.row known.bytes.i _) known.i.is
+
+pub png-filter-undo_up-returns : needs.png-filter-undo_up-returns-goal {𝓁}
+png-filter-undo_up-returns known = λ size some-size.
+    ap-row (Undone Filter.Up size known.args.above.now known.args.row.old) known.end-row
+      (done-all Filter.Up size known.args.above.now known.args.row.old known.bytes.row known.bytes.i
+        (known.bytes.invariant size some-size) (omega only (known.bytes-test.is, known.len.ensures.value)))
+
+pub png-filter-undo_average-first-preserved : needs.png-filter-undo_average-first-preserved-goal {𝓁}
+png-filter-undo_average-first-preserved known =
+    let row = known.first.row in
+    let i = known.first.i in
+    done-step Filter.Average known.args.size known.args.above.now known.args.row.old row i
+      known.requires.0 known.first.invariant known.element-row.is
+      (known.wrapping_add-row.ensures.value
+        ∙ ap (λ it. (known.element-row.value + it) % 256)
+            (half known.element-above.value
+              ∙ λ j. (sym (before-first known.args.size row i known.if-i-size.is) j
+                  + sym (at-is known.args.above.now i known.element-above.is) j) / 2))
+      (length-set row i _) known.i.is
+
+pub png-filter-undo_average-bytes-preserved : needs.png-filter-undo_average-bytes-preserved-goal {𝓁}
+png-filter-undo_average-bytes-preserved known =
+    let row = known.bytes.row in
+    let i = known.bytes.i in
+    let past : known.args.size ≤ i = after known.bytes.invariant.1 (omega only (known.bytes-test.is, known.len-2.ensures.value)) in
+    (done-step Filter.Average known.args.size known.args.above.now known.args.row.old row i
+      known.requires.0 known.bytes.invariant.0 known.element-row-2.is
+      (known.wrapping_add-row-2.ensures.value ∙ λ j. (known.element-row-2.value
+        + (known.sum.is ∙ λ k. sym (before-is known.args.size row i past known.element-row.is) k
+          + sym (at-is known.args.above.now i known.element-above.is) k) j / 2) % 256)
+      (length-set row i _) known.i.is, inl (omega only (past, known.i.is)))
+
+pub png-filter-undo_paeth-first-preserved : needs.png-filter-undo_paeth-first-preserved-goal {𝓁}
+png-filter-undo_paeth-first-preserved known =
+    let row = known.first.row in
+    let above = known.args.above.now in
+    let size = known.args.size in
+    let i = known.first.i in
+    done-step Filter.Paeth size above known.args.row.old row i
+      known.requires.0 known.first.invariant known.element-row.is
+      (known.wrapping_add-row.ensures.value ∙ ap (λ it. (known.element-row.value + it) % 256)
+        (sym (paeth-first known.element-above.value)
+          ∙ λ j. paeth (sym (before-first size row i known.if-i-size.is) j)
+              (sym (at-is above i known.element-above.is) j) (sym (before-first size above i known.if-i-size.is) j)))
+      (length-set row i _) known.i.is
+
+pub png-filter-undo_paeth-bytes-preserved : needs.png-filter-undo_paeth-bytes-preserved-goal {𝓁}
+png-filter-undo_paeth-bytes-preserved known =
+    let row = known.bytes.row in
+    let above = known.args.above.now in
+    let size = known.args.size in
+    let i = known.bytes.i in
+    let past : size ≤ i = after known.bytes.invariant.1 (omega only (known.bytes-test.is, known.len-2.ensures.value)) in
+    (done-step Filter.Paeth size above known.args.row.old row i
+      known.requires.0 known.bytes.invariant.0 known.element-row.is
+      (known.wrapping_add-row-2.ensures.value ∙ ap (λ it. (known.element-row.value + it) % 256)
+        (known.nearest.ensures.value
+          ∙ λ j. paeth (sym (before-is size row i past known.element-row-2.is) j)
+              (sym (at-is above i known.element-above.is) j) (sym (before-is size above i past known.element-above-2.is) j)))
+      (length-set row i _) known.i.is, inl (omega only (past, known.i.is)))
+
+pub png-filter-undo_average-returns : needs.png-filter-undo_average-returns-goal {𝓁}
+png-filter-undo_average-returns known =
+    ap-row (Undone Filter.Average known.args.size known.args.above.now known.args.row.old) known.end-row
+      (done-all Filter.Average known.args.size known.args.above.now known.args.row.old known.bytes.row known.bytes.i
+        known.bytes.invariant.0 (omega only (known.bytes-test.is, known.len-2.ensures.value)))
+
+pub png-filter-undo_paeth-returns : needs.png-filter-undo_paeth-returns-goal {𝓁}
+png-filter-undo_paeth-returns known =
+    ap-row (Undone Filter.Paeth known.args.size known.args.above.now known.args.row.old) known.end-row
+      (done-all Filter.Paeth known.args.size known.args.above.now known.args.row.old known.bytes.row known.bytes.i
+        known.bytes.invariant.0 (omega only (known.bytes-test.is, known.len-2.ensures.value)))
+
+pub png-filter-padded-zeros-preserved : needs.png-filter-padded-zeros-preserved-goal {𝓁}
+png-filter-padded-zeros-preserved known =
+    (omega only (ap length known.push.ensures.value, length-append known.zeros.all [ 0 ], known.zeros-test.is, known.len.ensures.value),
+      λ i. ap (λ it. at it i) known.push.ensures.value ∙ at-end-zero known.zeros.all i ∙ known.zeros.invariant.1 i)
+
+pub png-filter-unfilter_below-returns : needs.png-filter-unfilter_below-returns-goal {𝓁}
+png-filter-unfilter_below-returns known =
+    ap-row Goal known.end-row (elim known.match-filter.branch [
+      | inl way ↦ ap-row Goal way.row-is (told way.in-None.is
+          (done-plain size above known.args.row.old (λ i x is. known.ranges.row-items i x is)))
+      | inr (inl way) ↦ ap-row Goal way.row-is (told way.in-Sub.is (way.undo_sub.ensures.value above))
+      | inr (inr (inl way)) ↦ ap-row Goal way.row-is (told way.in-Up.is (way.undo_up.ensures.value size known.requires.0))
+      | inr (inr (inr (inl way))) ↦ ap-row Goal way.row-is (told way.in-Average.is way.undo_average.ensures.value)
+      | inr (inr (inr (inr way))) ↦ ap-row Goal way.row-is (told way.in-Paeth.is way.undo_paeth.ensures.value)
+    ])
+  where
+    size : ℕ
+    size = known.args.size
+    above : List ℕ
+    above = known.args.above.now
+    Goal : List ℕ → Type 0
+    Goal = Undone known.args.filter size above known.args.row.old
+    told : {filter : Filter} {row : List ℕ} → known.args.filter ≡ filter
+        → Undone filter size above known.args.row.old row → Goal row
+    told {filter} {row} is holds = subst (λ it. Undone it size above known.args.row.old row) (sym is) holds

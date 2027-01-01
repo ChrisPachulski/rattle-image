@@ -35,25 +35,6 @@ unsafe extern "C" {
     );
     fn rattle_image_times_alpha(src: *const u8, pixels: usize, out: *mut u8);
     fn rattle_image_divide_alpha(image: *mut u8, pixels: usize);
-    fn rattle_image_crc32_fold(bytes: *const u8, length: usize, crc: u32, out: *mut u8);
-    fn rattle_image_jpeg_blocks(
-        coefficients: *const i32,
-        kinds: *const u8,
-        places: *const usize,
-        count: usize,
-        out: *mut i16,
-        stride: usize,
-    );
-    fn rattle_image_jpeg_block_row(
-        coefficients: *const i16,
-        table: *const i32,
-        count: usize,
-        out: *mut i16,
-        stride: usize,
-    );
-    fn rattle_image_jpeg_between(near: *const i16, far: *const i16, length: usize, out: *mut i16);
-    fn rattle_image_jpeg_widen(line: *const i16, length: usize, out: *mut i16);
-    fn rattle_image_jpeg_to_rgb(y: *const i16, cb: *const i16, cr: *const i16, count: usize, out: *mut u8);
 }
 
 const UNKNOWN: u8 = 0;
@@ -180,84 +161,6 @@ pub(crate) fn divide_alpha(image: &mut [u8]) {
     unsafe { rattle_image_divide_alpha(image.as_mut_ptr(), image.len() / 4) }
 }
 
-/// Finds 16 bytes with the same CRC-32, started at 0, that `bytes` have when it is started at `crc`. The
-/// length has to be a multiple of 16.
-pub(crate) fn crc32_fold(bytes: &[u8], crc: u32) -> [u8; 16] {
-    assert!(bytes.len() >= 64 && bytes.len() % 16 == 0);
-    let mut out = [0u8; 16];
-    // SAFETY: the length is what C needs, and it writes 16 bytes.
-    unsafe { rattle_image_crc32_fold(bytes.as_ptr(), bytes.len(), crc, out.as_mut_ptr()) }
-    out
-}
-
-/// Whether 8 lines of 8 samples that are `stride` apart are all there from `place` on.
-fn has_block(len: usize, place: usize, stride: usize) -> bool {
-    place <= len && stride <= len && len - place >= stride * 7 + 8
-}
-
-/// Turns blocks of 64 coefficients into samples, each at its place in `out`. What the kinds are is said
-/// in `jpeg::idct`.
-pub(crate) fn jpeg_blocks(
-    coefficients: &[i32],
-    kinds: &[u8],
-    places: &[usize],
-    out: &mut [i16],
-    stride: usize,
-) {
-    let count = kinds.len();
-    assert!(coefficients.len() / 64 >= count && places.len() == count);
-    assert!(places.iter().all(|place| has_block(out.len(), *place, stride)));
-    // SAFETY: the lengths and all places have just been checked. The callers have seen that there is
-    // AVX2, as they have for the functions below.
-    unsafe {
-        rattle_image_jpeg_blocks(
-            coefficients.as_ptr(),
-            kinds.as_ptr(),
-            places.as_ptr(),
-            count,
-            out.as_mut_ptr(),
-            stride,
-        );
-    }
-}
-
-/// The same for blocks that are next to each other, and whose coefficients are to be multiplied with
-/// those of `table` first.
-pub(crate) fn jpeg_block_row(
-    coefficients: &[i16],
-    table: &[i32; 64],
-    out: &mut [i16],
-    stride: usize,
-) {
-    let count = coefficients.len() / 64;
-    if count == 0 {
-        return;
-    }
-    assert!(count * 8 <= stride && has_block(out.len(), (count - 1) * 8, stride));
-    // SAFETY: the last block is in `out`, and so are those before it.
-    unsafe {
-        rattle_image_jpeg_block_row(coefficients.as_ptr(), table.as_ptr(), count, out.as_mut_ptr(), stride);
-    }
-}
-
-pub(crate) fn jpeg_between(near: &[i16], far: &[i16], out: &mut [i16]) {
-    let length = near.len().min(far.len()).min(out.len());
-    // SAFETY: all three have as many samples.
-    unsafe { rattle_image_jpeg_between(near.as_ptr(), far.as_ptr(), length, out.as_mut_ptr()) }
-}
-
-pub(crate) fn jpeg_widen(line: &[i16], out: &mut [i16]) {
-    assert!(!line.is_empty() && out.len() / 2 >= line.len());
-    // SAFETY: `out` has twice as many samples, and there is one.
-    unsafe { rattle_image_jpeg_widen(line.as_ptr(), line.len(), out.as_mut_ptr()) }
-}
-
-pub(crate) fn jpeg_to_rgb(y: &[i16], cb: &[i16], cr: &[i16], out: &mut [u8]) {
-    let count = y.len().min(cb.len()).min(cr.len()).min(out.len() / 3);
-    // SAFETY: all of them have that many samples, or pixels.
-    unsafe { rattle_image_jpeg_to_rgb(y.as_ptr(), cb.as_ptr(), cr.as_ptr(), count, out.as_mut_ptr()) }
-}
-
 /// Against what each function is said to do, written as simply as possible.
 #[cfg(test)]
 mod tests {
@@ -348,41 +251,6 @@ mod tests {
         for (from, to) in src.chunks_exact_mut(4).zip(out.chunks_exact(4)) {
             <u8 as crate::resize::Resample>::divide_alpha(from);
             assert_eq!(from, to);
-        }
-    }
-
-    #[test]
-    fn jpeg_lines() {
-        if !has_avx2() {
-            return;
-        }
-        let blend = |near: i16, far: i16| (near * 3 + far + 2) >> 2;
-        for length in 1..100usize {
-            let line = |seed: u32| -> Vec<i16> {
-                numbers(length, seed).iter().map(|n| (n & 255) as i16).collect()
-            };
-            let (a, b, c) = (line(1), line(2), line(3));
-            let mut out = vec![0i16; length];
-            jpeg_between(&a, &b, &mut out);
-            for i in 0..length {
-                assert_eq!(out[i], blend(a[i], b[i]));
-            }
-            let mut out = vec![0i16; length * 2];
-            jpeg_widen(&a, &mut out);
-            for i in 0..length {
-                assert_eq!(out[2 * i], if i == 0 { a[0] } else { blend(a[i], a[i - 1]) });
-                let next = if i + 1 == length { a[i] } else { blend(a[i], a[i + 1]) };
-                assert_eq!(out[2 * i + 1], next);
-            }
-            let mut out = vec![0u8; length * 3];
-            jpeg_to_rgb(&a, &b, &c, &mut out);
-            for i in 0..length {
-                let (y, u, v) = (i32::from(a[i]), i32::from(b[i]) - 128, i32::from(c[i]) - 128);
-                let shift = |sum: i32| ((sum + 8191) >> 14).clamp(0, 255) as u8;
-                assert_eq!(out[i * 3], shift(y * 16384 + v * 22970));
-                assert_eq!(out[i * 3 + 1], shift(y * 16384 - v * 11700 - u * 5638));
-                assert_eq!(out[i * 3 + 2], shift(y * 16384 + u * 29032));
-            }
         }
     }
 }

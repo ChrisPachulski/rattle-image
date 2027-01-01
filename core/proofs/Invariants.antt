@@ -1,0 +1,47 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.rattle_image_core.specs.Filters use DoneUpTo, at
+from Rattle.rattle_image_core.types use png-filter-Filter as Filter
+from native.List use length
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+use Rattle.rattle_image_core.crate.given {𝓁} as given
+
+abbrev pub png-filter-padded : given.png-filter-padded-given
+png-filter-padded = record {
+  zeros = λ now. (length now.all ≤ now.len) × ((i : _) → at now.all i ≡ at now.row.now i);
+  zeros-measure = λ now. now.len - length now.all;
+}
+
+abbrev pub png-filter-undo_sub : given.png-filter-undo_sub-given
+png-filter-undo_sub = record {
+  bytes = λ now. (now.size ≤ now.i)
+      × ((above : List _) → DoneUpTo Filter.Sub now.size above now.args.row.old now.row.old now.i);
+  bytes-measure = λ now. length now.row - now.i;
+}
+
+abbrev pub png-filter-undo_up : given.png-filter-undo_up-given
+png-filter-undo_up = record {
+  bytes = λ now. (size : _) → 1 ≤ size → DoneUpTo Filter.Up size now.above.now now.args.row.old now.row.old now.i;
+  bytes-measure = λ now. length now.row - now.i;
+}
+
+abbrev pub png-filter-undo_average : given.png-filter-undo_average-given
+png-filter-undo_average = record {
+  first = λ now. DoneUpTo Filter.Average now.size now.above.now now.args.row.old now.row.old now.i;
+  first-measure = λ now. length now.row - now.i;
+  bytes = λ now. DoneUpTo Filter.Average now.size now.above.now now.args.row.old now.row.old now.i
+      × ((now.size ≤ now.i) ⊎ (length now.row.old ≤ now.i));
+  bytes-measure = λ now. length now.row - now.i;
+}
+
+abbrev pub png-filter-undo_paeth : given.png-filter-undo_paeth-given
+png-filter-undo_paeth = record {
+  first = λ now. DoneUpTo Filter.Paeth now.size now.above.now now.args.row.old now.row.old now.i;
+  first-measure = λ now. length now.row - now.i;
+  bytes = λ now. DoneUpTo Filter.Paeth now.size now.above.now now.args.row.old now.row.old now.i
+      × ((now.size ≤ now.i) ⊎ (length now.row.old ≤ now.i));
+  bytes-measure = λ now. length now.row - now.i;
+}

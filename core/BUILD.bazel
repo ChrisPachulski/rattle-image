@@ -1,0 +1,22 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# No `proved = False`: building this checks the proofs.
+rattle_library(
+    name = "rattle_image_core",
+    const_eval = True,
+    # It uses webp-rattle itself, and not its twin, which is for cargo.
+    crate_features = ["rattle"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//third_party/webp-rattle/webp",
+        "@rattle//library/std",
+        "@rattle_flate2//:rattle_flate2",
+    ],
+)
+
+# bazel test //core:rattle_image_core_test
+rattle_test(
+    name = "rattle_image_core_test",
+    crate = ":rattle_image_core",
+    proved = False,
+)

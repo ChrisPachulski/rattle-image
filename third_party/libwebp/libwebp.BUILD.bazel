@@ -12,6 +12,8 @@ cc_library(
     ]),
     hdrs = glob(["**/*.h"]),
     copts = [
+        # Bazel doesn't optimize C unless it is told to.
+        "-O2",
         "-fvisibility=hidden",
         "-w",
     ],

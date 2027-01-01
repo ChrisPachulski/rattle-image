@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# libwebp's src/dec/webp_dec.c, src/dec/io_dec.c and src/dec/buffer_dec.c: the RIFF container,
+# the features, WebPDecode into RGBA and the output stage of the lossy decoder.
+rattle_library(
+    name = "dec_webp",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//third_party/webp-rattle/dec_common",
+        "//third_party/webp-rattle/dec_vp8",
+        "//third_party/webp-rattle/dec_vp8l",
+        "//third_party/webp-rattle/dsp_dec",
+        "//third_party/webp-rattle/dsp_yuv",
+        "//third_party/webp-rattle/lemmas:webp_lemmas",
+        "//third_party/webp-rattle/spec:webp_spec",
+        "//third_party/webp-rattle/spec_vp8:webp_spec_vp8",
+        "//third_party/webp-rattle/utils_vp8l",
+        "@rattle//library/std",
+    ],
+)

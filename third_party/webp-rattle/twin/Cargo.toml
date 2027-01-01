@@ -1,0 +1,7 @@
+[package]
+name = "rattle_image_webp"
+version = "0.1.0"
+edition = "2024"
+license = "BSD-3-Clause"
+description = "The WebP decoder of rattle_image, webp-rattle, as plain Rust"
+publish = false

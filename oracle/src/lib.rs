@@ -3,6 +3,8 @@
 use rattle_image_link as _;
 
 pub mod images;
+pub mod jpegs;
+pub mod verdicts;
 
 /// SplitMix64. Every test names its seed and prints it.
 pub struct Random {

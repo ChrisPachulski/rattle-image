@@ -6,11 +6,9 @@
 use std::f64::consts::PI;
 use std::fmt;
 
-use crate::buffer::ImageBuffer;
-use crate::color::Pixel;
-use crate::dynimage::DynamicImage;
+use rattle_image_core::{DynamicImage, ImageBuffer, Pixel, Sample};
+
 use crate::kernels::{self, RowWeights};
-use crate::sample::Sample;
 
 /// There are no options: the filter is always Lanczos, and transparent pixels do not bleed.
 #[derive(Clone, Copy, Debug, Default)]
@@ -346,7 +344,7 @@ impl<S: Resample> Windows<S> {
 }
 
 /// Resizes to another number of rows. `length` is how many samples a row has.
-fn resize_columns<S: Sample>(src: &[S], length: usize, height: u32) -> Vec<S> {
+fn resize_columns<S: Sample + Resample>(src: &[S], length: usize, height: u32) -> Vec<S> {
     let windows: Windows<S> = Windows::new((src.len() / length) as u32, height);
     let precision = windows.precision;
     let mut out = vec![S::default(); length * height as usize];
@@ -384,7 +382,7 @@ fn resize_columns<S: Sample>(src: &[S], length: usize, height: u32) -> Vec<S> {
 /// Adds a row times its weight to the sums. This and the loops below are functions of their own because
 /// compilers make better vector code of them then.
 #[inline(never)]
-fn add_row<S: Sample>(sums: &mut [S::Sum], row: &[S], weight: S::Weight) {
+fn add_row<S: Sample + Resample>(sums: &mut [S::Sum], row: &[S], weight: S::Weight) {
     for (sum, sample) in sums.iter_mut().zip(row) {
         *sum = S::add(*sum, *sample, weight);
     }
@@ -392,7 +390,7 @@ fn add_row<S: Sample>(sums: &mut [S::Sum], row: &[S], weight: S::Weight) {
 
 /// The same for two rows that follow each other.
 #[inline(never)]
-fn add_2_rows<S: Sample>(sums: &mut [S::Sum], rows: &[S], first: S::Weight, second: S::Weight) {
+fn add_2_rows<S: Sample + Resample>(sums: &mut [S::Sum], rows: &[S], first: S::Weight, second: S::Weight) {
     let (a, b) = rows.split_at(rows.len() / 2);
     for ((sum, a), b) in sums.iter_mut().zip(a).zip(b) {
         *sum = S::add(S::add(*sum, *a, first), *b, second);
@@ -401,7 +399,7 @@ fn add_2_rows<S: Sample>(sums: &mut [S::Sum], rows: &[S], first: S::Weight, seco
 
 /// The same for four, which saves most of the work of keeping the sums.
 #[inline(never)]
-fn add_4_rows<S: Sample>(sums: &mut [S::Sum], rows: &[S], weights: &[S::Weight]) {
+fn add_4_rows<S: Sample + Resample>(sums: &mut [S::Sum], rows: &[S], weights: &[S::Weight]) {
     let length = rows.len() / 4;
     let (a, rest) = rows.split_at(length);
     let (b, rest) = rest.split_at(length);
@@ -416,7 +414,10 @@ fn add_4_rows<S: Sample>(sums: &mut [S::Sum], rows: &[S], weights: &[S::Weight])
 const ROWS: usize = 8;
 
 /// Resizes the rows, each of which has `length` samples.
-fn resize_rows<P: Pixel>(src: &[P::Subpixel], length: usize, width: u32) -> Vec<P::Subpixel> {
+fn resize_rows<P: Pixel>(src: &[P::Subpixel], length: usize, width: u32) -> Vec<P::Subpixel>
+where
+    P::Subpixel: Resample,
+{
     let channels = P::CHANNEL_COUNT;
     let windows: Windows<P::Subpixel> = Windows::new((length / channels) as u32, width);
     let new_length = width as usize * channels;
@@ -467,7 +468,7 @@ struct Turned<S> {
 }
 
 /// Resizes 8 rows of pixels with `N` samples. `LANES` is `8 * N`.
-fn resize_group<S: Sample, const N: usize, const LANES: usize>(
+fn resize_group<S: Sample + Resample, const N: usize, const LANES: usize>(
     rows: &[S],
     windows: &Windows<S>,
     turned: &mut Turned<S>,
@@ -491,7 +492,7 @@ fn resize_group<S: Sample, const N: usize, const LANES: usize>(
 
 /// Spreads the pixels of a row, one in `LANES` samples.
 #[inline(never)]
-fn turn<S: Sample, const N: usize, const LANES: usize>(row: &[S], turned: &mut [S]) {
+fn turn<S: Sample + Resample, const N: usize, const LANES: usize>(row: &[S], turned: &mut [S]) {
     for (pixel, out) in row.chunks_exact(N).zip(turned.chunks_mut(LANES)) {
         for i in 0..N {
             out[i] = pixel[i];
@@ -500,7 +501,7 @@ fn turn<S: Sample, const N: usize, const LANES: usize>(row: &[S], turned: &mut [
 }
 
 #[inline(never)]
-fn turn_back<S: Sample, const N: usize, const LANES: usize>(turned: &[S], row: &mut [S]) {
+fn turn_back<S: Sample + Resample, const N: usize, const LANES: usize>(turned: &[S], row: &mut [S]) {
     for (pixel, out) in turned.chunks(LANES).zip(row.chunks_exact_mut(N)) {
         for i in 0..N {
             out[i] = pixel[i];
@@ -509,7 +510,7 @@ fn turn_back<S: Sample, const N: usize, const LANES: usize>(turned: &[S], row: &
 }
 
 #[inline(never)]
-fn weigh_lanes<S: Sample, const LANES: usize>(
+fn weigh_lanes<S: Sample + Resample, const LANES: usize>(
     samples: &[S],
     weights: &[S::Weight],
     start: S::Sum,
@@ -526,7 +527,7 @@ fn weigh_lanes<S: Sample, const LANES: usize>(
 
 /// The weighted sums of each channel. They are not in one array while they grow, so that they can stay
 /// in registers.
-fn weigh_pixels<S: Sample>(
+fn weigh_pixels<S: Sample + Resample>(
     samples: &[S],
     channels: usize,
     weights: &[S::Weight],
@@ -564,7 +565,10 @@ fn weigh_pixels<S: Sample>(
     [a, b, c, d]
 }
 
-fn resize<P: Pixel>(src: &ImageBuffer<P>, dst: &mut ImageBuffer<P>, alpha: bool) {
+fn resize<P: Pixel>(src: &ImageBuffer<P>, dst: &mut ImageBuffer<P>, alpha: bool)
+where
+    P::Subpixel: Resample,
+{
     let (from_width, from_height) = src.dimensions();
     let (width, height) = dst.dimensions();
     if from_width == 0 || from_height == 0 || width == 0 || height == 0 {

@@ -1,0 +1,55 @@
+-- How much memory an image takes, and when it may take that.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.rattle_image_core.types use size-Bounds as Bounds, size-Refusal as Refusal
+from RattleGenerated.Prelude use ⊤
+from native.Bool use leb, ltb
+from std.Bool use Bool, cond, true, ◌&&◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The most bytes that an allocation can have.
+abbrev pub most : ℕ
+most = 9223372036854775807
+
+abbrev pub image_len : (width height pixel : ℕ) → Option ℕ
+image_len width height pixel =
+    cond (leb (width * height * pixel) most) (some (width * height * pixel)) none
+
+abbrev pub within : (side : ℕ) → Option ℕ → Bool
+within _ none = true
+within side (some limit) = leb side limit
+
+abbrev pub fits : (width height : ℕ) → Bounds → Bool
+fits width height bounds = within width bounds.width && within height bounds.height
+
+abbrev pub spend : (memory : Option ℕ) (amount : ℕ) → Option (Option ℕ)
+spend none _ = some none
+spend (some limit) amount = cond (ltb limit amount) none (some (some (limit - amount)))
+
+-- ---- What a decision means
+
+abbrev pub AtMost : ℕ → Option ℕ → Type 0
+AtMost _ none = ⊤
+AtMost n (some limit) = n ≤ limit
+
+abbrev pub MoreThan : ℕ → Option ℕ → Type 0
+MoreThan _ none = ⊥
+MoreThan n (some limit) = limit < n
+
+-- The image and what is left make up the limit.
+abbrev pub Accounts : (len : ℕ) (left memory : Option ℕ) → Type 0
+Accounts _ none none = ⊤
+Accounts len (some left) (some memory) = len + left ≡ memory
+Accounts _ _ _ = ⊥
+
+abbrev pub IsWithin : (width height pixel : ℕ) → Bounds → (left : Option ℕ) → Type 0
+IsWithin width height pixel bounds left =
+    (width * height * pixel ≤ most) × Accounts (width * height * pixel) left bounds.memory
+    × AtMost width bounds.width × AtMost height bounds.height
+
+abbrev pub IsBeyond : (width height pixel : ℕ) → Bounds → Refusal → Type 0
+IsBeyond width height pixel bounds Refusal.Memory =
+    (most < width * height * pixel) ⊎ MoreThan (width * height * pixel) bounds.memory
+IsBeyond width height pixel bounds Refusal.Sides = MoreThan width bounds.width ⊎ MoreThan height bounds.height

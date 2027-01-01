@@ -6,15 +6,15 @@ written for this repository; the parts below stay under the terms given here.
 
 image 0.25.10, https://github.com/image-rs/image
 png 0.18.1, https://github.com/image-rs/image-png, Copyright (c) 2015 nwin
-image-webp 0.2.4, https://github.com/image-rs/image-webp
+image-webp 0.2.5, https://github.com/image-rs/image-webp
 fdeflate 0.3.7, https://github.com/image-rs/fdeflate
 gif 0.14.2, https://github.com/image-rs/image-gif, Copyright (c) 2015 nwin
 weezl 0.1.12, https://github.com/image-rs/weezl, Copyright (c) HeroicKatora 2020
 tiff 0.11.3, https://github.com/image-rs/image-tiff, Copyright (c) 2018 PistonDevelopers
 fax 0.2.7, https://github.com/pdf-rs/fax, Copyright (c) 2021 The pdf-rs contributers
-zune-jpeg 0.5.15 and zune-core 0.5.3, https://github.com/etemesi254/zune-image,
+zune-jpeg 0.5.19 and zune-core 0.5.6, https://github.com/etemesi254/zune-image,
     Copyright (c) zune-image developers
-fast_image_resize 6.1.0, https://github.com/cykooz/fast_image_resize,
+fast_image_resize 6.2.0, https://github.com/cykooz/fast_image_resize,
     Copyright (c) 2021 Kirill Kuzminykh
 webp 0.3.1, https://github.com/jaredforth/webp, Copyright (c) 2020 Jared Forth
 
@@ -39,12 +39,20 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-2. The Independent JPEG Group: src/jpeg/fdct.rs
+2. The Independent JPEG Group: core/src/jpeg/{fdct,idct,upsample,smoothing,color,vectors}.rs
 
-It comes from jfdctint.c of libjpeg 9a by way of the image crate. This software is based in part on the
-work of the Independent JPEG Group. What was changed: it was translated to Rust, and here it was adapted
-to the blocks of this crate's encoder. The text that the image crate has with it, which the file also has
-at its top:
+This software is based in part on the work of the Independent JPEG Group.
+
+fdct.rs comes from jfdctint.c of libjpeg 9a by way of the image crate. What was changed: it was translated to
+Rust, and here it was adapted to the blocks of this crate's encoder.
+
+The others follow zune-jpeg 0.5.19, which does as libjpeg does: its integer inverse DCT (jidctint.c) in idct.rs, its
+upsampling in upsample.rs, its smoothing of incomplete progressive images in smoothing.rs, and its rounding of
+colours in color.rs. vectors.rs has the same loops with vectors. What was changed: all of it is written in Rust, in
+the structure of this crate.
+
+The conditions below go for all these files. The text is the one that the image crate has with its fdct, which
+fdct.rs also has at its top:
 
 fdct is a Rust translation of jfdctint.c from the
 Independent JPEG Group's libjpeg version 9a
@@ -98,13 +106,19 @@ It comes with the following conditions of distribution and use:
     assumed by the product vendor.
 
 
-3. libwebp: src/webp, and what programs link for lossy WebP
+3. libwebp and webp-rattle: third_party/webp-rattle, core/src/webp, and what programs link for lossy WebP
 
-image-webp says that its Huffman decoding, its conversion from YUV and its blending are based on libwebp,
-https://chromium.googlesource.com/webm/libwebp, and src/webp is a port of image-webp. libwebp itself is
-downloaded when this crate is built (see third_party/libwebp) and linked into programs that use it.
+third_party/webp-rattle is from https://github.com/autoformalize-everything/webp-rattle at commit
+0088b968c852d861f30601e199729ff7fa7c5ac4, a port of libwebp's decoder
+(https://chromium.googlesource.com/webm/libwebp). Its LICENSE and PATENTS are in that folder. What was changed: its
+tests, tools, notes, command-line programs and pilot crates were left out, the labels in its BUILD files name the new
+place, and twin/ was added, which is a copy of its code as plain Rust without the proofs.
 
-Copyright (c) 2010, Google Inc. All rights reserved.
+image-webp, which core/src/webp is a port of, says that its blending is based on libwebp. libwebp itself is downloaded
+when this crate is built (see third_party/libwebp) and linked into programs that use it.
+
+Copyright (c) 2010, 2011, Google Inc. All rights reserved.
+Copyright (c) 2026, Igor Malovitsa. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -175,5 +189,5 @@ PERFORMANCE OF THIS SOFTWARE.
 5. stb_image
 
 zune-jpeg names stb_image, https://github.com/nothings/stb, by Sean Barrett and others as the source of its
-integer inverse DCT and of its fast decoding of AC coefficients. stb_image is in the public domain, or
+fast decoding of AC coefficients. stb_image is in the public domain, or
 under the MIT License at one's choice.

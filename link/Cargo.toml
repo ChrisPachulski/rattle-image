@@ -3,7 +3,7 @@ name = "rattle_image_link"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Links libwebp and the C loops of rattle_image into a program that cargo builds"
+description = "Links libwebp and the C loops of rattle_image's resizer into a program that cargo builds"
 publish = false
 
 [build-dependencies]

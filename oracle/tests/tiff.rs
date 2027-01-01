@@ -8,6 +8,7 @@ use std::io::Write;
 
 use jpeg_encoder::{Encoder, SamplingFactor};
 use oracle_image::images::{Counts, compare, length, picture};
+use oracle_image::jpegs::{damage_segments, lossless, sequential};
 use oracle_image::{Random, mutate};
 
 struct Entry {
@@ -137,9 +138,27 @@ fn fax4(bytes: &[u8], width: u32) -> Vec<u8> {
     encoder.finish().unwrap().finish()
 }
 
+/// A JPEG of a kind that no encoder writes: here, the height can also come after the data.
+fn written_jpeg(random: &mut Random, size: (u32, u32), channels: usize) -> Vec<u8> {
+    let bytes = if channels % 2 == 1 && random.chance(3) {
+        let samples = picture(random, size.0, size.1, channels);
+        lossless(random, &samples, size.0, size.1)
+    } else {
+        sequential(random, size.0, size.1, channels)
+    };
+    match random.below(8) {
+        0 => damage_segments(random, &bytes),
+        1 => mutate(random, &bytes),
+        _ => bytes,
+    }
+}
+
 /// A JPEG of the pixels, and its tables apart if they are to be shared.
 fn jpeg(random: &mut Random, size: (u32, u32), channels: usize, tables: bool) -> [Vec<u8>; 2] {
     use jpeg_encoder::ColorType;
+    if channels == 2 || (!tables && random.chance(4)) {
+        return [written_jpeg(random, size, channels), b"\xff\xd8\xff\xd9".to_vec()];
+    }
     let color = match channels {
         1 => ColorType::Luma,
         3 => [ColorType::Rgb, ColorType::Ycbcr][random.below(2) as usize],
@@ -239,7 +258,7 @@ fn file(random: &mut Random, size: (u32, u32)) -> (Vec<u8>, String) {
     let (across, down) = (width.div_ceil(piece_width), height.div_ceil(piece_height));
     let row = (u64::from(piece_width) * bits * stored_samples).div_ceil(8) as u32;
 
-    let can_be_jpeg = bits == 8 && [1, 3, 4].contains(&stored_samples);
+    let can_be_jpeg = bits == 8 && stored_samples < 5;
     let compression = match random.below(14) {
         0..=2 => 1,
         3 | 4 => 5,

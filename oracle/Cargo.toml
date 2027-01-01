@@ -13,23 +13,23 @@ description = "Differential tests of rattle_image against image, fast_image_resi
 [dependencies]
 rattle_image = { path = ".." }
 rattle_image_link = { path = "../link" }
-fast_image_resize = { version = "=6.1.0", features = ["image"] }
+fast_image_resize = { version = "=6.2.0", features = ["image"] }
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "tiff", "bmp"] }
 webp = "=0.3.1"
 # flate2 has two backends, which judge damaged data differently. rattle_flate2 is like zlib-rs.
-flate2 = { version = "=1.1.11", features = ["zlib-rs"] }
-# These come with image, held to the versions that rattle_image was ported from.
+flate2 = { version = "=1.2.0", features = ["zlib-rs"] }
+# These come with image, held to the newest versions that it can use, which rattle_image follows.
 fax = "=0.2.7"
 fdeflate = "=0.3.7"
 gif = "=0.14.2"
-moxcms = "=0.8.1"
-image-webp = "=0.2.4"
+moxcms = "=0.8.2"
+image-webp = "=0.2.5"
 png = "=0.18.1"
 tiff = "=0.11.3"
 weezl = "=0.1.12"
 libwebp-sys = "=0.9.6"
-zune-core = "=0.5.3"
-zune-jpeg = "=0.5.15"
+zune-core = "=0.5.6"
+zune-jpeg = "=0.5.19"
 # Two more encoders, for the kinds of JPEG that image does not write.
 jpeg-encoder = "=0.7.1"
 mozjpeg = { version = "=0.10.13", default-features = false }

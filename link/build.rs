@@ -38,11 +38,9 @@ fn main() {
     build.file(own.join("cpu.c"));
     let mut newer = cc::Build::new();
     newer.flag("-fvisibility=hidden");
-    for name in ["resize_avx2.c", "jpeg_avx2.c", "crc_avx2.c"] {
-        newer.file(own.join(name));
-    }
+    newer.file(own.join("resize_avx2.c"));
     if std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "x86_64") {
-        newer.flag("-mavx2").flag("-mpclmul");
+        newer.flag("-mavx2");
     }
     build.objects(newer.compile_intermediates());
     build.compile("rattle_image_webp");

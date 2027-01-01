@@ -1,0 +1,19 @@
+-- What the functions of the crate do, in terms of the specification.
+pub mod BitReader
+pub from BitReader use *
+pub mod Part
+pub from Part use Begins, Past, Spent, Full, StaysPast, over
+pub mod NoPanic
+pub from NoPanic use Keyed, Refilled, Sound
+pub from Rattle.webp_spec.specs.Bits use le
+pub mod Ints
+pub mod Huffman
+pub from Huffman use *
+pub from Rattle.webp_lemmas.specs.PrefixKeys use next_key
+pub from Rattle.webp_lemmas.specs.HuffmanTable use ntbs
+pub from Rattle.webp_lemmas.specs.HuffmanSize use table_size
+pub mod SafeBuild
+pub from SafeBuild use Fed, Few, Placed, Reached, Roomy, Stocked, Steps
+pub mod ColorCache
+pub from ColorCache use *
+pub from Rattle.webp_spec.specs.Lossless use cache_index, cache_insert, cache_size

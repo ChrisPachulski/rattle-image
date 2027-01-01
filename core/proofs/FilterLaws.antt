@@ -1,0 +1,115 @@
+-- Undoing a filter one byte at a time.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.rattle_image_core.specs.Filters use DoneUpTo, Undone, added, at, before, or_zero, paeth, predicted
+from Rattle.rattle_image_core.types use png-filter-Filter as Filter
+from native.Bool use ltb
+from native.List use get_elem?, length, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A byte that is there.
+pub at-is : (row : List ℕ) (i : ℕ) {x : ℕ} → get_elem? row i ≡ some x → at row i ≡ x
+at-is row i is = ap or_zero is
+
+-- The pixel before one that isn't the first.
+pub before-is : (size : ℕ) (row : List ℕ) (i : ℕ) {x : ℕ} → size ≤ i → get_elem? row (i - size) ≡ some x
+    → before size row i ≡ x
+before-is size row i past is = ap (λ it. cond it 0 (at row (i - size))) low ∙ at-is row (i - size) is
+  where
+    low : ltb i size ≡ false
+    low = grind only past
+
+pub before-first : (size : ℕ) (row : List ℕ) (i : ℕ) → i < size → before size row i ≡ 0
+before-first size row i less = ap (λ it. cond it 0 (at row (i - size))) high
+  where
+    high : ltb i size ≡ true
+    high = grind only less
+
+pub half : (above : ℕ) → above / 2 ≡ (0 + above) / 2
+half above = omega
+
+pub paeth-first : (above : ℕ) → paeth 0 above 0 ≡ above
+paeth-first above = grind
+
+-- What is added to a byte doesn't change with that byte or a later one.
+before-set : (size : ℕ) (row : List ℕ) (i k v : ℕ) → 1 ≤ size → k ≤ i → before size (set row i v) k ≡ before size row k
+before-set size row i k v some-size within = go (ltb k size) refl
+  where
+    go : (is : Bool) → ltb k size ≡ is
+        → cond is 0 (at (set row i v) (k - size)) ≡ cond is 0 (at row (k - size))
+    go true _ = refl
+    go false is = ap or_zero (at_set_other row i (k - size) v (λ same. grind only (is, same, some-size, within)))
+
+added-set : (filter : Filter) (size : ℕ) (above row : List ℕ) (i k v : ℕ) → 1 ≤ size → k ≤ i
+    → added filter size above (set row i v) k ≡ added filter size above row k
+added-set filter size above row i k v some-size within =
+    ap (λ it. predicted filter it (at above k) (before size above k)) (before-set size row i k v some-size within)
+
+-- One more byte is done.
+pub done-step : (filter : Filter) (size : ℕ) (above filtered row : List ℕ) (i : ℕ) {x v next : ℕ}
+    → 1 ≤ size → DoneUpTo filter size above filtered row i
+    → get_elem? row i ≡ some x
+    → v ≡ (x + added filter size above row i) % 256
+    → length (set row i v) ≡ length row
+    → next ≡ i + 1
+    → DoneUpTo filter size above filtered (set row i v) next
+done-step filter size above filtered row i {x} {v} {next} some-size (same-length, done, rest) here v-is keeps next-is =
+    (keeps ∙ same-length, now-done, now-rest)
+  where
+    earlier-or-here : (k : ℕ) → k < next → (k < i) ⊎ (k ≡ i)
+    earlier-or-here k less = grind only (less, next-is)
+    some-same : {a b : ℕ} → some a ≡ some b → a ≡ b
+    some-same {a} is = ap or_zero is
+    back : (k : ℕ) → k ≡ i → added filter size above row i ≡ added filter size above (set row i v) k
+    back k same =
+        sym (added-set filter size above row i i v some-size omega)
+        ∙ ap (added filter size above (set row i v)) (sym same)
+    at-this : (k y : ℕ) → k ≡ i → get_elem? filtered k ≡ some y
+        → get_elem? (set row i v) k ≡ some ((y + added filter size above (set row i v) k) % 256)
+    at-this k y same is =
+        let y-is : y ≡ x = some-same (sym is ∙ ap (get_elem? filtered) same ∙ sym (rest i omega) ∙ here) in
+        ap (get_elem? (set row i v)) same
+        ∙ at_set_same row i v (at_bound row i here)
+        ∙ ap some (v-is ∙ λ j. (sym y-is j + back k same j) % 256)
+    now-done : (k y : ℕ) → k < next → get_elem? filtered k ≡ some y
+        → get_elem? (set row i v) k ≡ some ((y + added filter size above (set row i v) k) % 256)
+    now-done k y less is = elim (earlier-or-here k less) [
+          | inl earlier ↦
+              at_set_other row i k v (λ same. grind only (same, earlier))
+              ∙ done k y earlier is
+              ∙ ap (λ it. some ((y + it) % 256))
+                  (sym (added-set filter size above row i k v some-size (omega only earlier)))
+          | inr same ↦ at-this k y same is
+        ]
+    now-rest : (k : ℕ) → next ≤ k → get_elem? (set row i v) k ≡ get_elem? filtered k
+    now-rest k past =
+        at_set_other row i k v (λ same. grind only (same, past, next-is)) ∙ rest k (omega only (past, next-is))
+
+-- Before the first byte nothing is done, and after the last all is.
+pub done-none : (filter : Filter) (size : ℕ) (above row : List ℕ) → DoneUpTo filter size above row row 0
+done-none filter size above row = (refl, λ k x less _. absurd (omega only less), λ k _. refl)
+
+pub done-all : (filter : Filter) (size : ℕ) (above filtered row : List ℕ) (i : ℕ)
+    → DoneUpTo filter size above filtered row i → length row ≤ i → Undone filter size above filtered row
+done-all filter size above filtered row i (same-length, done, _) past =
+    (same-length, λ k x is. done k x (omega only (at_bound filtered k is, same-length, past)) is)
+
+-- A row without a filter stays.
+pub done-plain : (size : ℕ) (above row : List ℕ) → ((i x : ℕ) → get_elem? row i ≡ some x → x < 256)
+    → Undone Filter.None size above row row
+done-plain size above row small = (refl, λ i x is. is ∙ ap some (sym (same x (small i x is))))
+  where
+    same : (x : ℕ) → x < 256 → (x + 0) % 256 ≡ x
+    same x less = omega only less
+
+-- A zero more at the end of a row can't be told from what it lacks.
+pub at-end-zero : (row : List ℕ) (i : ℕ) → at (row ++ [ 0 ]) i ≡ at row i
+at-end-zero [] zero = refl
+at-end-zero [] (suc i) = refl
+at-end-zero (x ∷ row) zero = refl
+at-end-zero (x ∷ row) (suc i) = at-end-zero row i

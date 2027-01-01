@@ -1,0 +1,63 @@
+-- What a row of a PNG was before it was filtered, as section 9 of the PNG specification has it.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.rattle_image_core.types use png-filter-Filter as Filter
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub numbered : (number : ℕ) → Option Filter
+numbered n =
+    cond (eqb n 0) (some Filter.None)
+      (cond (eqb n 1) (some Filter.Sub)
+        (cond (eqb n 2) (some Filter.Up)
+          (cond (eqb n 3) (some Filter.Average) (cond (eqb n 4) (some Filter.Paeth) none))))
+
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero none = 0
+or_zero (some x) = x
+
+-- The byte at a place, or zero if the row has none there.
+abbrev pub at : List ℕ → (i : ℕ) → ℕ
+at row i = or_zero (get_elem? row i)
+
+-- The same byte of the pixel before.
+abbrev pub before : (size : ℕ) → List ℕ → (i : ℕ) → ℕ
+before size row i = cond (ltb i size) 0 (at row (i - size))
+
+abbrev pub distance : (x y : ℕ) → ℕ
+distance x y = (x - y) + (y - x)
+
+-- The one of the three that is nearest to a + b - c: the first of them if there are two.
+abbrev pub paeth : (a b c : ℕ) → ℕ
+paeth a b c =
+    cond (leb (distance b c) (distance a c) && leb (distance b c) (distance (a + b) (2 * c))) a
+      (cond (leb (distance a c) (distance (a + b) (2 * c))) b c)
+
+abbrev pub predicted : Filter → (left above above_left : ℕ) → ℕ
+predicted Filter.None _ _ _ = 0
+predicted Filter.Sub left _ _ = left
+predicted Filter.Up _ above _ = above
+predicted Filter.Average left above _ = (left + above) / 2
+predicted Filter.Paeth left above above_left = paeth left above above_left
+
+-- What is added to byte i of a row. The bytes to the left are those of the row without the filter.
+abbrev pub added : Filter → (size : ℕ) (above row : List ℕ) (i : ℕ) → ℕ
+added filter size above row i = predicted filter (before size row i) (at above i) (before size above i)
+
+-- The first i bytes are done, and the others are as they were.
+abbrev pub DoneUpTo : Filter → (size : ℕ) (above filtered row : List ℕ) (i : ℕ) → Type 0
+DoneUpTo filter size above filtered row i =
+    (length row ≡ length filtered)
+    × ((k x : ℕ) → k < i → get_elem? filtered k ≡ some x
+      → get_elem? row k ≡ some ((x + added filter size above row k) % 256))
+    × ((k : ℕ) → i ≤ k → get_elem? row k ≡ get_elem? filtered k)
+
+-- This leaves only one possible row: each byte follows from those before it.
+abbrev pub Undone : Filter → (size : ℕ) (above filtered row : List ℕ) → Type 0
+Undone filter size above filtered row =
+    (length row ≡ length filtered)
+    × ((i x : ℕ) → get_elem? filtered i ≡ some x → get_elem? row i ≡ some ((x + added filter size above row i) % 256))

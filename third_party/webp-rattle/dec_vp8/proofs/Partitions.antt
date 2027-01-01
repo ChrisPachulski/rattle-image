@@ -1,0 +1,332 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Partitions ⦃this_target : ThisTarget⦄ where
+
+-- `ParsePartitions`: each goal is one lemma of `specs/Partitions.antt`, given the goal's facts.
+
+from Rattle.dec_vp8.crate.needs use
+    vp8_dec-parse_partitions-part-init-goal,
+    vp8_dec-parse_partitions-part-preserved-goal,
+    vp8_dec-parse_partitions-returns-goal,
+    vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-goal,
+    vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-2-goal,
+    vp8_dec-parse_partitions-returns-then-part_start-buf_end-clause-opened-goal, vp8_dec-parse_partitions-returns-then-part_start-buf_end-goal,
+    vp8_dec-parse_partitions-returns-then-size-mul-goal,
+    vp8_dec-parse_partitions-returns-then-part_start-buf_end-clause-placed-goal,
+    vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-clause-fails-goal,
+    vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-2-clause-fails-goal
+from Rattle.dec_vp8.specs.NoPanic use SoundTo, one_more
+from Rattle.dec_vp8.specs.Placed use PartsFail, Pieces, Placed, StartsFF, Untouched, spread_next, starts_ff
+from Rattle.dec_vp8.specs.Woken use rest_of
+from Rattle.dec_vp8.types use vp8i_dec-VP8Decoder as VP8Decoder
+from Rattle.dec_vp8.specs.Partitions use
+    Bytes, Outcome, PartLoop, ParsesPartitions, at, between_is, out_last_refused, out_opened, out_refused, out_short,
+    part_next, part_start_, parts_done, size_at, size_port, slice, total
+from Rattle.utils_vp8.specs use Inits, LongInits
+from Rattle.utils_vp8.types use bit_reader_utils-VP8BitReader as VP8BitReader
+from Rattle.dec_common.types use VP8StatusCode
+from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-drop, lengths, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pow_small : (v : ℕ) → v < 2 ^ 2 → 1 * 2 ^ v % 2 ^ 32 ≡ 2 ^ v
+pow_small zero lt = refl
+pow_small (suc zero) lt = refl
+pow_small (suc (suc zero)) lt = refl
+pow_small (suc (suc (suc zero))) lt = refl
+pow_small (suc (suc (suc (suc n)))) lt = absurd omega
+
+size_port' : (m : ℕ) → m ≡ 2 ^ 64 → (buf : List ℕ) (j sz b0 b1 b2 : ℕ) → Bytes buf → sz ≡ 3 * j
+    → get_elem? buf sz ≡ Some b0 → get_elem? buf (sz + 1) ≡ Some b1 → get_elem? buf (sz + 2) ≡ Some b2
+    → bit_or (bit_or b0 (b1 * 2 ^ 8 % m)) (b2 * 2 ^ 16 % m) ≡ size_at buf j
+size_port' m m_is buf j sz b0 b1 b2 bytes is a0 a1 a2 =
+    ap (λ t. bit_or (bit_or b0 (b1 * 2 ^ 8 % t)) (b2 * 2 ^ 16 % t)) m_is
+    ∙ size_port buf j b0 b1 b2 bytes (ap (get_elem? buf) (sym is) ∙ a0) (ap (λ k. get_elem? buf (k + 1)) (sym is) ∙ a1)
+      (ap (λ k. get_elem? buf (k + 2)) (sym is) ∙ a2)
+
+not_ok_stream : VP8StatusCode.BitstreamError ≢ VP8StatusCode.Ok
+not_ok_stream = grind
+
+not_ok_data : VP8StatusCode.NotEnoughData ≢ VP8StatusCode.Ok
+not_ok_data = grind
+
+pub vp8_dec-parse_partitions-returns-then-size-mul {𝓁} : vp8_dec-parse_partitions-returns-then-size-mul-goal {𝓁}
+vp8_dec-parse_partitions-returns-then-size-mul known =
+    let buf = known.args.buf.now in
+    let last = known.last_part.result in
+    let v = known.vp8_get_value.result in
+    let g = known.vp8_get_value.ensures.value in
+    let bytes : Bytes buf = λ i lt. known.ranges.buf-items i (at buf i) (get_elem?-eq-get_or buf 0 lt) in
+    let small = pow_small v g.2 in
+    let last_is : last + 1 ≡ 2 ^ v = omega (known.last_part.is, small) in
+    subst (λ dec. ParsesPartitions known.args.dec.old.br buf dec.br dec.num_parts_minus_one dec.parts VP8StatusCode.NotEnoughData)
+      (sym known.end-dec)
+      (subst (λ l. ParsesPartitions known.args.dec.old.br buf known.borrow-vp8_get_value.new l known.args.dec.old.parts VP8StatusCode.NotEnoughData)
+        known.last_part.is
+        (parts_done known.args.dec.old.br known.borrow-vp8_get_value.new buf v last known.args.dec.old.parts
+          VP8StatusCode.NotEnoughData bytes g last_is
+          (out_short buf last known.args.dec.old.parts VP8StatusCode.NotEnoughData
+            (omega (known.if-size-mul.is, known.len-size.ensures.value)))))
+
+pub vp8_dec-parse_partitions-part-init {𝓁} : vp8_dec-parse_partitions-part-init-goal {𝓁}
+unfolding total
+vp8_dec-parse_partitions-part-init known =
+    (
+    part_start_ known.args.buf.now known.last_part.result known.args.dec.old.parts known.part_start.result
+      known.size_left.result (omega (known.if-size-mul.is, known.len-size.ensures.value)) known.part_start.is
+      (omega (known.size_left.is, known.len-size.ensures.value))
+    , grind, (λ i lt. refl), inl (first, (λ i b lt. absurd (omega (lt)))) )
+  where
+    zero_total : (buf : List ℕ) → total buf 0 ≡ 0
+    zero_total buf = refl
+    first : known.part_start.result ≡ 3 * known.last_part.result + total known.args.buf.now 0
+    first = omega (known.part_start.is, zero_total known.args.buf.now)
+
+pub vp8_dec-parse_partitions-part-preserved {𝓁} : vp8_dec-parse_partitions-part-preserved-goal {𝓁}
+vp8_dec-parse_partitions-part-preserved known =
+    (
+    let buf = known.args.buf.now in
+    let last = known.last_part.result in
+    let bytes : Bytes buf = λ i lt. known.ranges.buf-items i (at buf i) (get_elem?-eq-get_or buf 0 lt) in
+    part_next buf last known.part.p known.p.result known.part.sz known.sz.result known.part.part_start
+      known.part_start-2.result known.part.size_left known.size_left-2.result known.psize.result
+      known.if-psize-size_left.psize known.part.dec-parts _ known.borrow-vp8_init_bit_reader.new
+      known.part.invariant.0 known.part-test.is (at_bound known.part.dec-parts known.part.p known.element-dec-parts.is)
+      (known.psize.is ∙ size_port' _ known.wide_words.address_space buf known.part.p known.part.sz known.element-buf.value known.element-buf-2.value
+            known.element-buf-3.value bytes known.part.invariant.0.1 known.element-buf.is known.element-buf-2.is
+            known.element-buf-3.is) (elim known.if-psize-size_left.branch [
+            inl way ↦ inl (way.if-psize-size_left.is, way.psize-is)
+          | inr way ↦ inr (way.if-psize-size_left.is, way.psize-is)
+          ])
+      (subst (λ r. Inits (slice buf known.part.part_start known.if-psize-size_left.psize) known.borrow-vp8_init_bit_reader.new r) known.if-not-vp8_init_bit_reader.is
+            (subst (λ l. Inits l known.borrow-vp8_init_bit_reader.new known.vp8_init_bit_reader.result)
+              (known.checked_subslice.ensures.picks ∙ between_is buf known.part.part_start known.if-psize-size_left.psize) known.vp8_init_bit_reader.ensures.value))
+      refl known.p.is known.sz.is known.part_start-2.is known.size_left-2.is
+    , subst (λ n. SoundTo (set known.part.dec-parts known.part.p known.borrow-vp8_init_bit_reader.new) n) (sym known.p.is)
+        (one_more known.part.dec-parts known.part.p known.borrow-vp8_init_bit_reader.new known.part.invariant.1
+          known.vp8_init_bit_reader.ensures.sound)
+    , (λ i lt. at_set_other known.part.dec-parts known.part.p i known.borrow-vp8_init_bit_reader.new (λ e. omega (e, lt, known.part-test.is))
+        ∙ known.part.invariant.2 i lt)
+    , (let buf = known.args.buf.now in
+       let bytes : Bytes buf = λ i lt. known.ranges.buf-items i (at buf i) (get_elem?-eq-get_or buf 0 lt) in
+       spread_next buf known.last_part.result known.part.p known.part.part_start known.part.size_left known.psize.result
+         known.if-psize-size_left.psize known.part.dec-parts known.borrow-vp8_init_bit_reader.new known.p.result known.part_start-2.result
+         known.size_left-2.result known.part.invariant.3
+         (known.psize.is ∙ size_port' _ known.wide_words.address_space buf known.part.p known.part.sz known.element-buf.value known.element-buf-2.value
+            known.element-buf-3.value bytes known.part.invariant.0.1 known.element-buf.is known.element-buf-2.is known.element-buf-3.is)
+         (elim known.if-psize-size_left.branch [
+            inl way ↦ inl (way.if-psize-size_left.is, way.psize-is)
+          | inr way ↦ inr (way.if-psize-size_left.is, way.psize-is)
+          ])
+         (subst (λ r. Inits (slice buf known.part.part_start known.if-psize-size_left.psize) known.borrow-vp8_init_bit_reader.new r) known.if-not-vp8_init_bit_reader.is
+            (subst (λ l. Inits l known.borrow-vp8_init_bit_reader.new known.vp8_init_bit_reader.result)
+              (known.checked_subslice.ensures.picks ∙ between_is buf known.part.part_start known.if-psize-size_left.psize) known.vp8_init_bit_reader.ensures.value))
+         known.p.is known.part_start-2.is known.size_left-2.is) )
+
+pub vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader {𝓁} : vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-goal {𝓁}
+vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader known =
+    let buf = known.args.buf.now in
+    let last = known.last_part.result in
+    let v = known.vp8_get_value.result in
+    let g = known.vp8_get_value.ensures.value in
+    let bytes : Bytes buf = λ i lt. known.ranges.buf-items i (at buf i) (get_elem?-eq-get_or buf 0 lt) in
+    let small = pow_small v g.2 in
+    let last_is : last + 1 ≡ 2 ^ v = omega (known.last_part.is, small) in
+    subst (λ dec. ParsesPartitions known.args.dec.old.br buf dec.br dec.num_parts_minus_one dec.parts VP8StatusCode.BitstreamError)
+      (sym known.end-dec)
+      (subst (λ l. ParsesPartitions known.args.dec.old.br buf known.borrow-vp8_get_value.new l (set known.part.dec-parts known.part.p known.borrow-vp8_init_bit_reader.new) VP8StatusCode.BitstreamError)
+        known.last_part.is
+        (parts_done known.args.dec.old.br known.borrow-vp8_get_value.new buf v last (set known.part.dec-parts known.part.p known.borrow-vp8_init_bit_reader.new)
+          VP8StatusCode.BitstreamError bytes g last_is
+          (out_refused buf last known.part.p known.part.sz known.part.part_start known.part.size_left
+            known.psize.result known.if-psize-size_left.psize known.part.dec-parts _ known.borrow-vp8_init_bit_reader.new
+            VP8StatusCode.BitstreamError bytes known.part.invariant.0 known.part-test.is
+          (known.psize.is ∙ size_port' _ known.wide_words.address_space buf known.part.p known.part.sz known.element-buf.value known.element-buf-2.value
+            known.element-buf-3.value bytes known.part.invariant.0.1 known.element-buf.is known.element-buf-2.is
+            known.element-buf-3.is)
+          (elim known.if-psize-size_left.branch [
+            inl way ↦ inl (way.if-psize-size_left.is, way.psize-is)
+          | inr way ↦ inr (way.if-psize-size_left.is, way.psize-is)
+          ])
+          (subst (λ r. Inits (slice buf known.part.part_start known.if-psize-size_left.psize) known.borrow-vp8_init_bit_reader.new r) known.if-not-vp8_init_bit_reader.is
+            (subst (λ l. Inits l known.borrow-vp8_init_bit_reader.new known.vp8_init_bit_reader.result)
+              (known.checked_subslice.ensures.picks ∙ between_is buf known.part.part_start known.if-psize-size_left.psize) known.vp8_init_bit_reader.ensures.value))
+            not_ok_stream)))
+
+pub vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-2 {𝓁} : vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-2-goal {𝓁}
+vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-2 known =
+    let buf = known.args.buf.now in
+    let last = known.last_part.result in
+    let v = known.vp8_get_value.result in
+    let g = known.vp8_get_value.ensures.value in
+    let bytes : Bytes buf = λ i lt. known.ranges.buf-items i (at buf i) (get_elem?-eq-get_or buf 0 lt) in
+    let small = pow_small v g.2 in
+    let last_is : last + 1 ≡ 2 ^ v = omega (known.last_part.is, small) in
+    subst (λ dec. ParsesPartitions known.args.dec.old.br buf dec.br dec.num_parts_minus_one dec.parts VP8StatusCode.BitstreamError)
+      (sym known.end-dec)
+      (subst (λ l. ParsesPartitions known.args.dec.old.br buf known.borrow-vp8_get_value.new l (set known.part.dec-parts last known.borrow-vp8_init_bit_reader-2.new) VP8StatusCode.BitstreamError)
+        known.last_part.is
+        (parts_done known.args.dec.old.br known.borrow-vp8_get_value.new buf v last (set known.part.dec-parts last known.borrow-vp8_init_bit_reader-2.new)
+          VP8StatusCode.BitstreamError bytes g last_is
+          (out_last_refused buf last known.part.p known.part.sz known.part.part_start known.part.size_left
+            known.part.dec-parts _ known.borrow-vp8_init_bit_reader-2.new VP8StatusCode.BitstreamError bytes
+            known.part.invariant.0 known.part-test.is
+          (subst (λ r. Inits (slice buf known.part.part_start known.part.size_left) known.borrow-vp8_init_bit_reader-2.new r) known.if-not-vp8_init_bit_reader-2.is
+            (subst (λ l. Inits l known.borrow-vp8_init_bit_reader-2.new known.vp8_init_bit_reader-2.result)
+              (known.checked_subslice-2.ensures.picks ∙ between_is buf known.part.part_start known.part.size_left) known.vp8_init_bit_reader-2.ensures.value))
+            not_ok_stream)))
+
+pub vp8_dec-parse_partitions-returns-then-part_start-buf_end {𝓁} : vp8_dec-parse_partitions-returns-then-part_start-buf_end-goal {𝓁}
+vp8_dec-parse_partitions-returns-then-part_start-buf_end known =
+    let buf = known.args.buf.now in
+    let last = known.last_part.result in
+    let v = known.vp8_get_value.result in
+    let g = known.vp8_get_value.ensures.value in
+    let bytes : Bytes buf = λ i lt. known.ranges.buf-items i (at buf i) (get_elem?-eq-get_or buf 0 lt) in
+    let small = pow_small v g.2 in
+    let last_is : last + 1 ≡ 2 ^ v = omega (known.last_part.is, small) in
+    subst (λ dec. ParsesPartitions known.args.dec.old.br buf dec.br dec.num_parts_minus_one dec.parts VP8StatusCode.Ok)
+      (sym known.end-dec)
+      (subst (λ l. ParsesPartitions known.args.dec.old.br buf known.borrow-vp8_get_value.new l (set known.part.dec-parts last known.borrow-vp8_init_bit_reader-2.new) VP8StatusCode.Ok)
+        known.last_part.is
+        (parts_done known.args.dec.old.br known.borrow-vp8_get_value.new buf v last (set known.part.dec-parts last known.borrow-vp8_init_bit_reader-2.new)
+          VP8StatusCode.Ok bytes g last_is
+          (out_opened buf last known.part.p known.part.sz known.part.part_start known.part.size_left
+            known.part.dec-parts _ known.borrow-vp8_init_bit_reader-2.new VP8StatusCode.Ok
+            known.part.invariant.0 known.part-test.is (at_bound known.part.dec-parts last known.element-dec-parts.is)
+          (subst (λ r. Inits (slice buf known.part.part_start known.part.size_left) known.borrow-vp8_init_bit_reader-2.new r) known.if-not-vp8_init_bit_reader-2.is
+            (subst (λ l. Inits l known.borrow-vp8_init_bit_reader-2.new known.vp8_init_bit_reader-2.result)
+              (known.checked_subslice-2.ensures.picks ∙ between_is buf known.part.part_start known.part.size_left) known.vp8_init_bit_reader-2.ensures.value))
+            refl (inl (omega (known.if-part_start-buf_end.is, known.len-size.ensures.value), refl)))))
+
+pub vp8_dec-parse_partitions-returns {𝓁} : vp8_dec-parse_partitions-returns-goal {𝓁}
+vp8_dec-parse_partitions-returns known =
+    let buf = known.args.buf.now in
+    let last = known.last_part.result in
+    let v = known.vp8_get_value.result in
+    let g = known.vp8_get_value.ensures.value in
+    let bytes : Bytes buf = λ i lt. known.ranges.buf-items i (at buf i) (get_elem?-eq-get_or buf 0 lt) in
+    let small = pow_small v g.2 in
+    let last_is : last + 1 ≡ 2 ^ v = omega (known.last_part.is, small) in
+    subst (λ dec. ParsesPartitions known.args.dec.old.br buf dec.br dec.num_parts_minus_one dec.parts VP8StatusCode.NotEnoughData)
+      (sym known.end-dec)
+      (subst (λ l. ParsesPartitions known.args.dec.old.br buf known.borrow-vp8_get_value.new l (set known.part.dec-parts last known.borrow-vp8_init_bit_reader-2.new) VP8StatusCode.NotEnoughData)
+        known.last_part.is
+        (parts_done known.args.dec.old.br known.borrow-vp8_get_value.new buf v last (set known.part.dec-parts last known.borrow-vp8_init_bit_reader-2.new)
+          VP8StatusCode.NotEnoughData bytes g last_is
+          (out_opened buf last known.part.p known.part.sz known.part.part_start known.part.size_left
+            known.part.dec-parts _ known.borrow-vp8_init_bit_reader-2.new VP8StatusCode.NotEnoughData
+            known.part.invariant.0 known.part-test.is (at_bound known.part.dec-parts last known.element-dec-parts.is)
+          (subst (λ r. Inits (slice buf known.part.part_start known.part.size_left) known.borrow-vp8_init_bit_reader-2.new r) known.if-not-vp8_init_bit_reader-2.is
+            (subst (λ l. Inits l known.borrow-vp8_init_bit_reader-2.new known.vp8_init_bit_reader-2.result)
+              (known.checked_subslice-2.ensures.picks ∙ between_is buf known.part.part_start known.part.size_left) known.vp8_init_bit_reader-2.ensures.value))
+            refl (inr (omega (known.if-part_start-buf_end.is, known.len-size.ensures.value))))))
+
+-- `Ok`: each partition's reader is sound.
+pub vp8_dec-parse_partitions-returns-then-part_start-buf_end-clause-opened {𝓁} :
+    vp8_dec-parse_partitions-returns-then-part_start-buf_end-clause-opened-goal {𝓁}
+vp8_dec-parse_partitions-returns-then-part_start-buf_end-clause-opened known = λ _.
+    let last = known.last_part.result in
+    let r = known.borrow-vp8_init_bit_reader-2.new in
+    let all : known.part.p ≡ last = omega (known.part.invariant.0.0, known.part-test.is) in
+    let before : SoundTo known.part.dec-parts last = subst (λ n. SoundTo known.part.dec-parts n) all known.part.invariant.1 in
+    subst (λ d. SoundTo d.parts (d.num_parts_minus_one + 1)) (sym known.end-dec)
+      (subst (λ n. SoundTo (set known.part.dec-parts last r) (n + 1)) known.last_part.is
+        (one_more known.part.dec-parts last r before known.vp8_init_bit_reader-2.ensures.sound))
+
+-- ... it has the bytes of its partition, and the last partition has begun.
+pub vp8_dec-parse_partitions-returns-then-part_start-buf_end-clause-placed {𝓁} :
+    vp8_dec-parse_partitions-returns-then-part_start-buf_end-clause-placed-goal {𝓁}
+vp8_dec-parse_partitions-returns-then-part_start-buf_end-clause-placed known = λ _.
+    let buf = known.args.buf.now in
+    let last = known.last_part.result in
+    let r = known.borrow-vp8_init_bit_reader-2.new in
+    let I = known.part.invariant in
+    let all : known.part.p ≡ last = omega (I.0.0, known.part-test.is) in
+    let full = known.len-size.ensures.value in
+    let S : (known.part.part_start ≡ 3 * last + total buf known.part.p) × Pieces buf last known.part.p known.part.dec-parts = elim I.3 [ inl s ↦ s | inr z ↦ absurd (omega (z, I.0.2, known.if-part_start-buf_end.is, full)) ] in
+    let here : known.part.part_start ≡ 3 * last + total buf last = S.0 ∙ ap (λ k. 3 * last + total buf k) all in
+    let parts = set known.part.dec-parts last r in
+    let P : Placed buf last parts =
+        ( omega (here, known.if-part_start-buf_end.is, full)
+        , (λ i b lt is.
+            S.1 i b (omega (lt, all))
+              (sym (at_set_other known.part.dec-parts last i r (λ e. omega (e, lt))) ∙ is))
+        , (λ b is.
+            elim (at_set known.part.dec-parts last last r is) [
+              inr far ↦ absurd (far.0 refl)
+            | inl same ↦
+                (let rest = rest_of buf last in
+                 let cut : known.checked_subslice-2.result.now ≡ rest =
+                     known.checked_subslice-2.ensures.picks ∙ between_is buf known.part.part_start known.part.size_left
+                     ∙ all_left buf known.part.part_start known.part.size_left (omega (I.0.2)) ∙ ap (λ k. drop k buf) here in
+                 let yes_ = known.if-not-vp8_init_bit_reader-2.is in
+                 let one : Inits rest r true = subst (λ t. Inits rest r t) yes_ (subst (λ l. Inits l r known.vp8_init_bit_reader-2.result) cut known.vp8_init_bit_reader-2.ensures.value) in
+                 let long : LongInits rest r true = subst (λ t. LongInits rest r t) yes_ (subst (λ l. LongInits l r known.vp8_init_bit_reader-2.result) cut known.vp8_init_bit_reader-2.ensures.long) in
+                 subst (λ (x : VP8BitReader). (x.buf.now ≡ rest) × Inits rest x true × LongInits rest x true) (sym same.1) (one.0, one, long))
+            ]) ) in
+    let U : Untouched last known.args.dec.old.parts parts =
+        (λ i lt. at_set_other known.part.dec-parts last i r (λ e. omega (e, lt)) ∙ I.2 i lt) in
+    subst (λ (d : VP8Decoder). Placed buf d.num_parts_minus_one d.parts × Untouched d.num_parts_minus_one known.args.dec.old.parts d.parts)
+      (sym known.end-dec)
+      (subst (λ n. Placed buf n parts × Untouched n known.args.dec.old.parts parts) known.last_part.is (P, U))
+  where
+    all_left : (l : List ℕ) (s n : ℕ) → length l ≡ s + n → slice l s n ≡ drop s l
+    all_left l s n is = take_all (drop s l) n (omega (length-drop s l, is))
+      where
+        take_all : (l : List ℕ) (n : ℕ) → length l ≤ n → take n l ≡ l
+        take_all [] zero le = refl
+        take_all [] (suc n) le = refl
+        take_all (x ∷ l) zero le = absurd (omega (le))
+        take_all (x ∷ l) (suc n) le = ap (λ t. x ∷ t) (take_all l n (omega (le)))
+
+-- A partition is refused: it begins with 0xff.
+pub vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-clause-fails {𝓁} :
+    vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-clause-fails-goal {𝓁}
+vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-clause-fails known = λ _. inr (
+    let buf = known.args.buf.now in
+    let last = known.last_part.result in
+    let r = known.borrow-vp8_init_bit_reader.new in
+    let I = known.part.invariant in
+    let n = known.if-psize-size_left.psize in
+    let bytes : Bytes buf = λ i lt. known.ranges.buf-items i (at buf i) (get_elem?-eq-get_or buf 0 lt) in
+    let raw : known.psize.result ≡ size_at buf known.part.p =
+        known.psize.is ∙ size_port' _ known.wide_words.address_space buf known.part.p known.part.sz known.element-buf.value known.element-buf-2.value
+            known.element-buf-3.value bytes I.0.1 known.element-buf.is known.element-buf-2.is known.element-buf-3.is in
+    let cut : (n ≤ known.part.size_left) × (n ≤ known.psize.result) =
+        elim known.if-psize-size_left.branch [
+          inl way ↦ (omega (way.psize-is), omega (way.if-psize-size_left.is, way.psize-is))
+        | inr way ↦ (omega (way.if-psize-size_left.is, way.psize-is), omega (way.psize-is))
+        ] in
+    let refused : Inits (slice buf known.part.part_start n) r false =
+        subst (λ t. Inits (slice buf known.part.part_start n) r t) known.if-not-vp8_init_bit_reader.is
+          (subst (λ l. Inits l r known.vp8_init_bit_reader.result)
+            (known.checked_subslice.ensures.picks ∙ between_is buf known.part.part_start n) known.vp8_init_bit_reader.ensures.value) in
+    subst (λ (d : VP8Decoder). StartsFF buf d.num_parts_minus_one) (sym known.end-dec)
+      (subst (λ m. StartsFF buf m) known.last_part.is
+        (starts_ff buf last known.part.p known.part.part_start known.part.size_left n known.part.dec-parts r bytes I.3
+          (omega (known.part-test.is)) (omega (I.0.2)) cut.0 (λ _. omega (cut.1, raw)) refused)))
+
+pub vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-2-clause-fails {𝓁} :
+    vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-2-clause-fails-goal {𝓁}
+vp8_dec-parse_partitions-returns-then-not-vp8_init_bit_reader-2-clause-fails known = λ _. inr (
+    let buf = known.args.buf.now in
+    let last = known.last_part.result in
+    let r = known.borrow-vp8_init_bit_reader-2.new in
+    let I = known.part.invariant in
+    let n = known.part.size_left in
+    let bytes : Bytes buf = λ i lt. known.ranges.buf-items i (at buf i) (get_elem?-eq-get_or buf 0 lt) in
+    let refused : Inits (slice buf known.part.part_start n) r false =
+        subst (λ t. Inits (slice buf known.part.part_start n) r t) known.if-not-vp8_init_bit_reader-2.is
+          (subst (λ l. Inits l r known.vp8_init_bit_reader-2.result)
+            (known.checked_subslice-2.ensures.picks ∙ between_is buf known.part.part_start n) known.vp8_init_bit_reader-2.ensures.value) in
+    subst (λ (d : VP8Decoder). StartsFF buf d.num_parts_minus_one) (sym known.end-dec)
+      (subst (λ m. StartsFF buf m) known.last_part.is
+        (starts_ff buf last known.part.p known.part.part_start known.part.size_left n known.part.dec-parts r bytes I.3
+          (omega (I.0.0)) (omega (I.0.2)) omega (λ lt. absurd (omega (lt, known.part-test.is))) refused)))

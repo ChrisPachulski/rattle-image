@@ -1,0 +1,35 @@
+// Made by twin/make.py from dec_vp8/src/lib.rt, which is the one to edit. Nothing is proved of this copy.
+//! libwebp's lossy (VP8) key-frame decoder: `src/dec/vp8_dec.c`, `tree_dec.c`, `quant_dec.c`
+//! and `frame_dec.c`, with the types of `vp8i_dec.h` and the constants of `common_dec.h`. One
+//! module per C file.
+//!
+//! What differs from the C (each module says more where it applies):
+//! - `VP8Decoder` holds separate buffers and indices where the C carves one block of memory and
+//!   keeps pointers into it (see `vp8i_dec::VP8Decoder`).
+//! - `VP8Io` has no pointers: the input is an argument of `vp8_get_headers` (and is kept in the
+//!   decoder for `vp8_decode`), and the rows that the C leaves in `io->y`, `io->u`, `io->v` and
+//!   `io->a` are arguments of `VP8IoHooks::put`.
+//! - A pointer to one of the decoder's bit readers (`br`, `token_br`) is not passed along with
+//!   the decoder: the function takes the decoder, and for `token_br` the index of the partition.
+//! - Not ported: threads (`mt_method` is 0), dithering, `GetCoeffsAlt`.
+//! - The alpha plane is decoded by `dec_vp8l` (`VP8DecompressAlphaRows`), whose state is
+//!   `VP8Decoder::alpha`.
+
+pub mod common_dec;
+pub mod frame_dec;
+pub mod quant_dec;
+pub mod tables;
+pub mod tree_dec;
+pub mod vp8_dec;
+pub mod vp8i_dec;
+
+// The alpha decoder (`VP8DecompressAlphaRows` of `src/dec/alpha_dec.c`), which is in the crate
+// `dec_vp8l`.
+pub use crate::dec_vp8l::{vp8_decompress_alpha_rows, AlphaState};
+
+pub use vp8_dec::{
+    vp8_check_signature, vp8_clear, vp8_decode, vp8_begin, vp8_decode_part, vp8_get_headers, vp8_get_info,
+    vp8_last_partition_is_one_byte, vp8_resume, vp8_set_error, vp8_status, vp8_status_message, vp8_suspend,
+};
+pub use frame_dec::{vp8_enter_critical, vp8_exit_critical, vp8_init_frame};
+pub use vp8i_dec::VP8Decoder;

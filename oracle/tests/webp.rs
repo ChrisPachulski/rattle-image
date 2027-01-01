@@ -1,7 +1,8 @@
-//! The WebP decoder of rattle_image against image 0.25.10 with image-webp 0.2.4.
+//! The WebP decoder of rattle_image against image 0.25.10 with image-webp 0.2.5.
 
 use image_webp::ColorType;
-use oracle_image::images::{Counts, compare, length, picture};
+use oracle_image::images::{length, ours, picture};
+use oracle_image::verdicts::{Verdicts, judge};
 use oracle_image::{Random, mutate};
 
 /// Encodes with libwebp, with every setting at random. The size says how much is worth it.
@@ -231,17 +232,21 @@ fn decodes_the_same_pixels() {
     const SEED: u64 = 81;
     let files: u64 = std::env::var("FILES").map_or(30_000, |n| n.parse().unwrap());
     let mut random = Random::new(SEED);
-    let mut whole = Counts::default();
-    let mut damaged = Counts::default();
-    let mut damaged_pixels = Counts::default();
+    let mut whole = Verdicts::default();
+    let mut damaged = Verdicts::default();
+    let mut damaged_pixels = Verdicts::default();
     for i in 0..files {
         let (bytes, name) = file(&mut random);
-        compare(&mut whole, &bytes, || format!("{i} {name}"));
+        if !judge(&mut whole, &bytes) {
+            // image-webp shows something even if a frame has another size than its header says.
+            let refusal = ours(&bytes).err().unwrap_or_default();
+            assert!(refusal.contains("Inconsistent image sizes"), "{i} {name}: {refusal}");
+        }
         let broken = mutate(&mut random, &bytes);
-        compare(&mut damaged, &broken, || format!("{i} damaged {name}"));
+        judge(&mut damaged, &broken);
         for _ in 0..2 {
             let broken = damage_pixels(&mut random, &bytes);
-            compare(&mut damaged_pixels, &broken, || format!("{i} damaged pixels {name}"));
+            judge(&mut damaged_pixels, &broken);
         }
     }
     println!(

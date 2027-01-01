@@ -9,17 +9,22 @@ use rattle_image_link as _;
 
 mod artwork;
 mod costs;
+mod files;
 mod pictures;
 mod samples;
 mod tools;
 
-/// The crate that `artwork` times.
+/// The crate that `artwork` and `files` time.
 mod crates {
     pub use rattle_image::{DynamicImage, Encoder, ImageReader, Resizer};
 }
 
 fn main() {
     if let Some(folder) = std::env::args().nth(1) {
+        if folder == "files" {
+            let paths: Vec<String> = std::env::args().skip(2).collect();
+            return files::run(paths.as_slice());
+        }
         if folder == "costs" {
             return costs::run(std::env::args().nth(2));
         }

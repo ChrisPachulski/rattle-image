@@ -1,0 +1,33 @@
+// Made by twin/make.py from dsp_dec/src/dec_clip_tables.rt, which is the one to edit. Nothing is proved of this copy.
+//! `src/dsp/dec_clip_tables.c`: clipping tables for filtering, with `USE_STATIC_TABLES == 1`.
+//!
+//! The C exports four pointers into the middle of its tables, so that they can be indexed by a
+//! signed value. Here each is a function of that signed index. An index outside of the table
+//! (which in C reads out of bounds) aborts.
+
+use crate::dsp_dec::tables::{ABS0, CLIP1, SCLIP1, SCLIP2};
+
+/// `VP8ksclip1[i]` (`VP8ksclip1 = (const int8_t*)&sclip1[893]`): clips [-1020, 1020] to
+/// [-128, 127]. The table holds `i` in [-893, 892].
+pub fn vp8_ksclip1(i: i32) -> i32 {
+    SCLIP1[(893 + i) as usize] as i8 as i32
+}
+
+/// `VP8ksclip2[i]` (`VP8ksclip2 = (const int8_t*)&sclip2[112]`): clips [-112, 112] to [-16, 15].
+pub fn vp8_ksclip2(i: i32) -> i32 {
+    SCLIP2[(112 + i) as usize] as i8 as i32
+}
+
+/// `VP8kclip1[i]` (`VP8kclip1 = &clip1[255]`): clips [-255, 511] to [0, 255].
+pub fn vp8_kclip1(i: i32) -> u8 {
+    CLIP1[(255 + i) as usize]
+}
+
+/// `VP8kabs0[i]` (`VP8kabs0 = &abs0[255]`): abs(x) for x in [-255, 255].
+pub fn vp8_kabs0(i: i32) -> u32 {
+    ABS0[(255 + i) as usize] as u32
+}
+
+/// `VP8InitClipTables`: nothing to do, as the tables are static (`USE_STATIC_TABLES == 1`).
+pub fn vp8_init_clip_tables() {
+}

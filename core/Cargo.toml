@@ -1,0 +1,15 @@
+[package]
+name = "rattle_image_core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT AND IJG AND BSD-3-Clause"
+description = "Reading and writing images: the part of rattle_image without C"
+publish = false
+
+# Rattle turns it on, and cargo has no use for it.
+[features]
+rattle = []
+
+[dependencies]
+rattle_flate2 = { path = "../../rattle-flate2" }
+rattle_image_webp = { path = "../third_party/webp-rattle/twin" }

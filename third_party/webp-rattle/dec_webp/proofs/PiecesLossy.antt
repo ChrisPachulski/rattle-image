@@ -1,0 +1,755 @@
+from RattleGenerated.Prelude use ThisTarget
+mod PiecesLossy ⦃this_target : ThisTarget⦄ where
+
+-- The incremental decoder's steps on a lossy file (specs/PiecesLossy.antt).
+
+from Rattle.dec_webp.crate.needs use
+    idec_dec-decode_vp8_frame_header-returns-then-len-lt10-clause-pieces-goal,
+    idec_dec-decode_vp8_frame_header-returns-in-None-clause-pieces-goal,
+    idec_dec-decode_vp8_frame_header-returns-clause-pieces-goal,
+    idec_dec-decode_partition0-returns-then-not-vp8_get_headers-clause-pieces-goal,
+    idec_dec-decode_partition0-returns-then-not-status_is_ok-clause-pieces-goal,
+    idec_dec-decode_partition0-returns-clause-pieces-goal,
+    idec_dec-decode_remaining-returns-in-None-clause-pieces-goal,
+    idec_dec-decode_remaining-returns-in-Suspended-clause-pieces-goal,
+    idec_dec-decode_remaining-returns-then-not-status_is_ok-clause-pieces-goal,
+    idec_dec-decode_remaining-returns-clause-pieces-goal,
+    idec_dec-decode_webp_headers-returns-in-NotEnoughData-clause-lossy-goal,
+    idec_dec-decode_webp_headers-returns-in_default-clause-lossy-goal,
+    idec_dec-decode_webp_headers-returns-clause-lossy-goal,
+    idec_dec-i_decode-returns-clause-lossy-goal,
+    idec_dec-webp_i_append-returns-clause-lossy-goal,
+    idec_dec-webp_i_update-returns-clause-lossy-goal
+from Rattle.dec_common.types use VP8Io, VP8StatusCode, WebPDecBuffer
+from Rattle.dec_vp8.specs.Decode use headers_io
+from Rattle.dec_vp8.specs.Headers use GetsHeaders, SizesRead, accepted, head_facts
+from Rattle.dec_vp8.specs.Filter use FreshDeltas
+from Rattle.dec_vp8.specs.HeaderPart use PartHeaders, height_on, width_on
+from Rattle.dec_vp8.specs.Partitions use total
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from native.Nat use eq-or-lt_of_le, le_refl
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.dec_vp8l.specs.PieceDone use begins_all
+from Rattle.dec_webp.specs.Chunks use alpha_len, alpha_off
+from Rattle.dec_webp.specs.Features use HeadersRead
+from Rattle.dec_webp.specs.FrameData use frame_alpha
+from Rattle.dec_webp.specs.Incremental use IdecSafe, PlacesKept
+from Rattle.dec_webp.specs.PartFile use HeadersPart, less_len
+from Rattle.webp_spec.specs.Bits use VP8L
+from Rattle.webp_spec.specs.Container use Layout
+from Rattle.webp_spec.specs.Decode use payload
+from RattleOwnership.References use RefValue
+from RattleLanguage.Target use address_space
+from Rattle.dec_vp8.specs.Info use tag_sum
+from Rattle.dec_vp8.specs.Pieces use Awake, Dozes, Handed, Starts, all_done, doze, dozes_fit, fulls, tail_of, wake, went
+from Rattle.dec_vp8.specs.Placed use Placed
+from Rattle.dec_vp8.specs.Woken use FitsIn, Woke, table_size
+from Rattle.dec_vp8.specs.SafeAlphaRows use chunk_of
+from Rattle.dec_vp8.specs.SafePart use Reseated
+from Rattle.dec_vp8.specs.Held use PartEnds
+from Rattle.dec_vp8.specs.LiftedMb use lift
+from Rattle.dec_vp8.types use vp8i_dec-VP8Decoder as VP8Decoder
+from Rattle.utils_vp8.types use bit_reader_utils-VP8BitReader as VP8BitReader
+from Rattle.dec_webp.types use idec_dec-DecState as DecState, idec_dec-MemBufferMode as MemBufferMode, idec_dec-WebPIDecoder as WebPIDecoder, webp_dec-WebPDecParams as Params
+from Rattle.dec_webp.specs.Bitstream use lossy_long
+from Rattle.dec_webp.specs.Buffer use Allocable, Allocates
+from Rattle.dec_webp.specs.Calls use HookPuts, HookSets, HookTears
+from Rattle.dec_webp.specs.Headers use bool_clash
+from Rattle.dec_webp.specs.PiecesLossless use CutPart, bits_inside, cut_begun, cut_whole, no_buffer
+from Rattle.dec_webp.specs.PiecesLossy use
+    AtFrame, AtLoss, FrameOpen, Inside, Plain, Sited, Stage1, Stage2, Stage3, alpha_cut, fed_by, loss_done, loss_fed, loss_still, stage3_not, LossPic, frame_awake, frame_ends, frame_opens, headers_told, headers_wait, loss_head, loss_room, loss_size, rest_of_all, row_inj,
+    row_now, ten_first, ten_info
+from Rattle.webp_spec_vp8.specs.BoolDecoder use byte_at
+from Rattle.webp_spec_vp8.specs.Frame use Frame
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], drop, eqb, false, inl, inr, length, refl, take, true, ℕ, ◌*◌, ◌/◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-get_or, length-append, length-drop
+from std.Option use none-ne-some, some-injective
+from std.Path use ap, subst, sym, ◌∙◌
+
+all_there : (t W : List ℕ) (more : Bool) → Handed t W more → ((more ≡ true) ⊎ (t ≡ W))
+all_there t W more G = elim G [ inl g ↦ inl g.0 | inr g ↦ inr g.1 ]
+
+pub idec_dec-decode_vp8_frame_header-returns-then-len-lt10-clause-pieces {𝓁} : idec_dec-decode_vp8_frame_header-returns-then-len-lt10-clause-pieces-goal {𝓁}
+idec_dec-decode_vp8_frame_header-returns-then-len-lt10-clause-pieces known W alpha f plane L size plain G =
+    let old = known.args.idec.old in
+    let t = known.args.«data».now in
+    elim (all_there t W known.args.more G) [
+      inl go ↦
+        let w = known.wait_or_fail.ensures.waits go in
+        ( ap (λ (i : WebPIDecoder). i.chunk_size) w.0
+        , subst (λ (i : WebPIDecoder). (((i.params.output ≡ no_buffer) × (i.params.is_external_memory ≡ false)) × (i.mode_rows ≡ 0))) (sym w.0) plain
+        , inl (ap (λ (i : WebPIDecoder). i.state) w.0 ∙ known.requires.state, w.1, go) )
+    | inr is ↦ absurd (omega (known.if-len-lt10.is, known.len.ensures.value, ap (λ (l : List ℕ). length l) is, lossy_long W f.width f.height (loss_head W alpha f plane L)))
+    ]
+
+pub idec_dec-decode_vp8_frame_header-returns-in-None-clause-pieces {𝓁} : idec_dec-decode_vp8_frame_header-returns-in-None-clause-pieces-goal {𝓁}
+idec_dec-decode_vp8_frame_header-returns-in-None-clause-pieces known W alpha f plane L size plain G =
+    let t = known.args.«data».now in
+    let long : 10 ≤ length t = omega (known.if-len-lt10.is, known.len.ensures.value) in
+    absurd (ten_info W alpha f plane L t known.args.idec.old.chunk_size (rest_of_all t W known.args.more G).0 long size known.vp8_get_info.result
+      known.vp8_get_info.ensures.spec known.in-None.is)
+
+pub idec_dec-decode_vp8_frame_header-returns-clause-pieces {𝓁} : idec_dec-decode_vp8_frame_header-returns-clause-pieces-goal {𝓁}
+idec_dec-decode_vp8_frame_header-returns-clause-pieces known W alpha f plane L size plain G =
+    let t = known.args.«data».now in
+    let long : 10 ≤ length t = omega (known.if-len-lt10.is, known.len.ensures.value) in
+    let S = (rest_of_all t W known.args.more G).0 in
+    let bytes : (i : ℕ) → i < length t → byte_at t i < 256 = λ i lt. known.ranges.data-items i (byte_at t i) (get_elem?-eq-get_or t 0 lt) in
+    let sum : known.bits.result ≡ byte_at t 0 + byte_at t 1 * 256 + byte_at t 2 * 65536 =
+        known.bits.is ∙ table_size (address_space known.target) known.wide_words.address_space t 0 0 0
+          known.element-data.value known.element-data-2.value known.element-data-3.value bytes refl
+          known.element-data.is known.element-data-2.is known.element-data-3.is in
+    let tag = sum ∙ sym (tag_sum (byte_at t) (bytes 0 (omega (long))) (bytes 1 (omega (long))) (bytes 2 (omega (long)))) in
+    let part0 : known.args.idec.new.part0_size ≡ known.bits.result / 2 ^ 5 + 10 = ap (λ (i : WebPIDecoder). i.part0_size) known.end-idec in
+    ( ap (λ (i : WebPIDecoder). i.chunk_size) known.end-idec
+    , subst (λ (i : WebPIDecoder). (((i.params.output ≡ no_buffer) × (i.params.is_external_memory ≡ false)) × (i.mode_rows ≡ 0))) (sym known.end-idec) plain
+    , inr ( ap (λ (i : WebPIDecoder). i.state) known.end-idec
+          , omega (part0, ap (λ x. x / 2 ^ 5) tag, ten_first W alpha f plane L t S long) ) )
+
+pub idec_dec-decode_partition0-returns-then-not-vp8_get_headers-clause-pieces {𝓁} : idec_dec-decode_partition0-returns-then-not-vp8_get_headers-clause-pieces-goal {𝓁}
+idec_dec-decode_partition0-returns-then-not-vp8_get_headers-clause-pieces known W alpha f plane L a_is plain fits G =
+    let t = known.args.«data».now in
+    let d = known.borrow-vp8_get_headers.new in
+    let no_ = known.if-not-vp8_get_headers.is in
+    let N = known.new-dec.result in
+    let dec0 : VP8Decoder = record N { alpha_data = known.args.alpha_data } in
+    let H = known.vp8_get_headers.ensures in
+    let S = (rest_of_all t W known.args.more G).0 in
+    let status : d.status ≡ VP8StatusCode.NotEnoughData =
+        elim (headers_told W alpha f plane L dec0 d t known.vp8_get_headers.result S known.new-dec.ensures.value.2 H.part) [
+          inl w ↦ w.1
+        | inr h ↦ absurd (bool_clash known.vp8_get_headers.result h.0 no_)
+        ] in
+    let go : known.args.more ≡ true =
+        elim (all_there t W known.args.more G) [
+          inl go ↦ go
+        | inr is ↦
+            let gets : GetsHeaders dec0 W d false = subst (λ l. GetsHeaders dec0 l d false) is (subst (λ b. GetsHeaders dec0 t d b) no_ H.value) in
+            absurd (grind (headers_wait W alpha f plane L dec0 d known.new-dec.ensures.value.2 gets))
+        ] in
+    elim known.match-status.branch [
+      inl way ↦
+        let w = way.wait_or_fail-in-NotEnoughData.ensures.waits go in
+        let new_is = w.0 in
+        ( ap (λ (i : WebPIDecoder). i.chunk_size) new_is
+        , inl ( ap (λ (i : WebPIDecoder). i.state) new_is ∙ known.requires.state, way.value-is ∙ w.1, go
+              , (( ap (λ (i : WebPIDecoder). i.params.output) new_is ∙ plain.0.0, ap (λ (i : WebPIDecoder). i.params.is_external_memory) new_is ∙ plain.0.1)
+                , ap (λ (i : WebPIDecoder). i.mode_rows) new_is ∙ plain.1)
+              , omega (ap (λ (i : WebPIDecoder). i.part0_size) new_is, fits) ) )
+    | inr way ↦
+        elim way.in_default.is [
+          inl a ↦ absurd (cc (sym a.is ∙ status))
+        | inr (inl a) ↦ absurd (cc (sym a.is ∙ status))
+        | inr (inr (inl a)) ↦ absurd (cc (sym a.is ∙ status))
+        | inr (inr (inr (inl a))) ↦ absurd (cc (sym a.is ∙ status))
+        | inr (inr (inr (inr (inl a)))) ↦ absurd (cc (sym a.is ∙ status))
+        | inr (inr (inr (inr (inr (inl a))))) ↦ absurd (cc (sym a.is ∙ status))
+        | inr (inr (inr (inr (inr (inr a))))) ↦ absurd (cc (sym a.is ∙ status))
+        ]
+    ]
+
+-- The output is allocated: its size is that of the picture.
+size_ok : (W : List ℕ) (alpha : Option (List ℕ)) (f : Frame) (plane : Option (List ℕ)) → LossPic W alpha f plane
+    → (dec0 d : VP8Decoder) (t : List ℕ) → Starts W t → FreshDeltas dec0.filter_hdr
+    → PartHeaders dec0 t d true → SizesRead t d → 10 ≤ length t
+    → (io io0 : VP8Io) → io ≡ headers_io d.pic_hdr.width d.pic_hdr.height io0 → Allocable io.width io.height
+size_ok W alpha f plane L dec0 d t S fresh part sizes long io io0 given =
+    let s = loss_size W alpha f plane L in
+    let F = head_facts W s.0 L.0 (accepted W s.0 s.1) in
+    let w_is : io.width ≡ f.width =
+        ap (λ (i : VP8Io). i.width) given ∙ sizes.0 ∙ width_on W t S long ∙ sym F.1 ∙ sym s.2 in
+    let h_is : io.height ≡ f.height =
+        ap (λ (i : VP8Io). i.height) given ∙ sizes.1 ∙ height_on W t S long ∙ sym F.2 ∙ sym s.3 in
+    subst (λ w. Allocable w io.height) (sym w_is) (subst (λ h. Allocable f.width h) (sym h_is) (loss_room W alpha f plane L))
+
+pub idec_dec-decode_partition0-returns-then-not-status_is_ok-clause-pieces {𝓁} : idec_dec-decode_partition0-returns-then-not-status_is_ok-clause-pieces-goal {𝓁}
+idec_dec-decode_partition0-returns-then-not-status_is_ok-clause-pieces known W alpha f plane L a_is plain fits G =
+    let t = known.args.«data».now in
+    let ok = known.if-not-vp8_get_headers.is in
+    let N = known.new-dec.result in
+    let dec0 : VP8Decoder = record N { alpha_data = known.args.alpha_data } in
+    let d = known.borrow-vp8_get_headers.new in
+    let H = known.vp8_get_headers.ensures in
+    let room = size_ok W alpha f plane L dec0 d t (rest_of_all t W known.args.more G).0 known.new-dec.ensures.value.2
+        (subst (λ b. PartHeaders dec0 t d b) ok H.part) (H.sizes ok) (H.long ok)
+        known.borrow-vp8_get_headers-2.new known.args.idec.old.io (H.given ok) in
+    absurd (known.status_is_ok.ensures.no known.if-not-status_is_ok.is ((known.webp_allocate_dec_buffer-status.ensures.allocates.0 plain.0.1).0.1 room))
+
+pub idec_dec-decode_partition0-returns-clause-pieces {𝓁} : idec_dec-decode_partition0-returns-clause-pieces-goal {𝓁}
+idec_dec-decode_partition0-returns-clause-pieces known W alpha f plane L a_is plain fits G =
+    let old = known.args.idec.old in
+    let t = known.args.«data».now in
+    let more = known.args.more in
+    let ok = known.if-not-vp8_get_headers.is in
+    let N = known.new-dec.result in
+    let dec0 : VP8Decoder = record N { alpha_data = known.args.alpha_data } in
+    let d1 = known.borrow-vp8_get_headers.new in
+    let d1' = known.borrow-vp8_begin.new in
+    let io1 = known.borrow-vp8_get_headers-2.new in
+    let io2 = known.borrow-vp8_begin-2.new in
+    let h2 = known.borrow-vp8_begin-3.new in
+    let p1 : Params = record old.params { output = known.borrow-webp_allocate_dec_buffer.new } in
+    let H = known.vp8_get_headers.ensures in
+    let V = known.vp8_begin.ensures in
+    let begun = known.if-not-vp8_begin.is in
+    let R = rest_of_all t W more G in
+    let q = R.0.0 in
+    let W_is : t ++ q ≡ W = sym R.0.1 in
+    let L' : LossPic (t ++ q) alpha f plane = subst (λ l. LossPic l alpha f plane) (sym W_is) L in
+    let P = H.placed ok in
+    let last = d1.num_parts_minus_one in
+    let some : 1 ≤ length (tail_of t d1) =
+        let a = drop (10 + d1.frm_hdr.partition_length) t in
+        omega (P.0.0, length-drop (3 * last + total a last) a) in
+    let parts_long : length d1.parts ≡ 8 = known.ranges-returned-dec.dec-parts-length in
+    let few : last ≤ 7 = (H.header ok).7 in
+    let two : (q ≡ []) ⊎ (2 ≤ length (tail_of t d1)) =
+        elim R.1 [
+          inr none ↦ inl none
+        | inl go ↦
+            elim known.not-then-more.branch [
+              inl w ↦ absurd (bool_clash more go w.if-more.is)
+            | inr w ↦
+                let b = has_some d1.parts last (omega (few, parts_long)) in
+                let far = w.vp8_last_partition_is_one_byte.ensures.longer w.if-vp8_last_partition_is_one_byte.is b.0 b.1 in
+                let is : length b.0.buf.now ≡ length (tail_of t d1) = ap (λ (l : List ℕ). length l) (P.0.2 b.0 b.1).0 in
+                inr (elim (eq-or-lt_of_le some) [ inl one ↦ absurd (far (is ∙ sym one)) | inr lt ↦ lt ])
+            ]
+        ] in
+    let part = subst (λ b. PartHeaders dec0 t d1 b) ok H.part in
+    let new : (dec0.ready ≡ false) × FreshDeltas dec0.filter_hdr = (known.new-dec.ensures.value.0, known.new-dec.ensures.value.2) in
+    let B = V.began.0 begun in
+    let K = V.readers begun in
+    let fine = known.status_is_ok.ensures.yes known.if-not-status_is_ok.is in
+    let room = subst (λ r. Allocates io1.width io1.height false no_buffer p1.output r) fine
+        (subst (λ b. Allocates io1.width io1.height false b p1.output known.webp_allocate_dec_buffer-status.result) plain.0.0
+          (subst (λ e. Allocates io1.width io1.height e old.params.output p1.output known.webp_allocate_dec_buffer-status.result) plain.0.1
+            known.webp_allocate_dec_buffer-status.ensures.allocates)) in
+    let O : FrameOpen (t ++ q) alpha d1 d1' io1 p1 =
+        frame_opens t q alpha f plane L' more R.1 dec0 d1 d1' old.io io1 io2 p1 h2 new part P.0 (H.readable ok) two B K
+          known.new-dec.ensures.fresh H.state H.alpha a_is (H.given ok) (H.sizes ok) (H.long ok) (H.ready ok) room in
+    let A : Awake HookPuts (t ++ q) t more d1 B.d3 io2 h2 d1' io2 h2 0 =
+        frame_awake t q alpha f plane L' more R.1 dec0 d1 d1' old.io io1 io2 p1 h2 new part P.0 (H.readable ok) two B K
+          P.1 P.2 known.new-dec.ensures.unused parts_long few known.new-dec.ensures.empty H.state in
+    let e = known.vp8_suspend.result in
+    let Z = doze HookPuts (t ++ q) t more d1 B.d3 io2 h2 d1' e io2 h2 0 A known.vp8_suspend.ensures.exact known.vp8_suspend.ensures.value
+        (V.window begun) (V.readable begun) in
+    let i' = known.args.idec.new in
+    let Z' : Dozes HookPuts (t ++ q) d1 B.d3 io2 h2 e i'.io i'.params i'.mode_rows (length t) =
+        subst (λ (i : WebPIDecoder). Dozes HookPuts (t ++ q) d1 B.d3 io2 h2 e i.io i.params i.mode_rows (length t)) (sym known.end-idec)
+          (subst (λ n. Dozes HookPuts (t ++ q) d1 B.d3 io2 h2 e io2 h2 n (length t)) (sym plain.1) Z) in
+    let F : AtFrame i' (t ++ q) alpha (length t) =
+        record { d1 = d1; d1' = d1'; io1 = io1; io2 = io2; p1 = p1; h2 = h2; opened = O; begins = B; e = e;
+                 held = ap (λ (i : WebPIDecoder). i.vp8) known.end-idec; dozes = Z'; } in
+    ( ap (λ (i : WebPIDecoder). i.chunk_size) known.end-idec
+    , inr (ap (λ (i : WebPIDecoder). i.state) known.end-idec, refl, subst (λ l. AtFrame i' l alpha (length t)) W_is F) )
+
+-- ---- `DecodeRemaining`
+
+pub idec_dec-decode_remaining-returns-in-None-clause-pieces {𝓁} : idec_dec-decode_remaining-returns-in-None-clause-pieces-goal {𝓁}
+idec_dec-decode_remaining-returns-in-None-clause-pieces known W alpha f plane n L a_is A le G =
+    let t = known.args.«data».now in
+    let old = known.args.idec.old in
+    elim known.match-take.branch [
+      inl way ↦
+        let e_is : A.e ≡ way.in-Some.field-0 = some-injective A.e way.in-Some.field-0 (sym A.held ∙ sym known.take.ensures.value ∙ way.in-Some.is) in
+        let fit = dozes_fit HookPuts W t A.d1 A.begins.d3 A.io2 A.h2 A.e old.io old.params old.mode_rows n A.dozes le (rest_of_all t W known.args.more G).0 in
+        let D = way.vp8_resume-resumed.ensures.fits (subst (λ x. FitsIn t x) e_is fit) in
+        absurd (none-ne-some D.0 (sym known.in-None-resumed.is ∙ way.resumed-is ∙ D.1))
+    | inr way ↦ absurd (none-ne-some A.e (sym way.in-None.is ∙ known.take.ensures.value ∙ A.held))
+    ]
+
+pub idec_dec-decode_remaining-returns-in-Suspended-clause-pieces {𝓁} : idec_dec-decode_remaining-returns-in-Suspended-clause-pieces-goal {𝓁}
+idec_dec-decode_remaining-returns-in-Suspended-clause-pieces known W alpha f plane n L a_is A le G =
+    let old = known.args.idec.old in
+    let t = known.args.«data».now in
+    let more = known.args.more in
+    let d1 = A.d1 in
+    let O = A.opened in
+    let d3 = A.begins.d3 in
+    let D = known.in-Some-resumed.field-0 in
+    let bytes = L.0 in
+    let up : Awake HookPuts W t more d1 d3 A.io2 A.h2 D old.io old.params old.mode_rows =
+        elim known.match-take.branch [
+          inl way ↦
+            let is = sym way.resumed-is ∙ known.in-Some-resumed.is in
+            let e_is : way.in-Some.field-0 ≡ A.e = some-injective way.in-Some.field-0 A.e (sym way.in-Some.is ∙ known.take.ensures.value ∙ A.held) in
+            let R = way.vp8_resume-resumed.ensures in
+            let al : known.args.alpha_data ≡ d1.alpha_data = row_inj known.args.alpha_data d1.alpha_data (a_is ∙ sym O.alpha_is ∙ ap row_now (sym O.same_alpha)) in
+            wake HookPuts W t more d1 d3 A.io2 A.h2 A.e D old.io old.params old.mode_rows n known.args.alpha_data bytes A.dozes le G
+              (subst (λ x. Reseated x D) e_is (R.value D is)) (subst (λ x. Woke x D t (chunk_of known.args.alpha_data)) e_is (R.exact D is)) (R.payload D is) al
+        | inr way ↦ absurd (none-ne-some D (sym way.resumed-is ∙ known.in-Some-resumed.is))
+        ] in
+    let P = known.vp8_decode_part-status.ensures in
+    let r = known.vp8_decode_part-status.result in
+    let d' = known.borrow-vp8_decode_part.new in
+    let io' = known.borrow-vp8_decode_part-2.new in
+    let h' = known.borrow-vp8_decode_part-3.new in
+    let modes' = known.borrow-vp8_decode_part-4.new in
+    let ends : PartEnds HookPuts (fulls W d1) up.whole (lift (fulls W d1) d3) A.io2 A.h2 d' io' h' modes' more r =
+        P.frame (fulls W d1) up.whole (lift (fulls W d1) d3) A.io2 A.h2 up.supplied up.held in
+    let stop = known.in-Suspended.is in
+    let e = known.vp8_suspend.result in
+    let on = went HookPuts W t more d1 d3 A.io2 A.h2 D d' old.io io' old.params h' old.mode_rows modes' up (P.input stop) (P.payload stop) (ends.waits stop) in
+    let core = (P.going stop).0 in
+    let Z = doze HookPuts W t more d1 d3 A.io2 A.h2 d' e io' h' modes' on known.vp8_suspend.ensures.exact known.vp8_suspend.ensures.value core.1 core.0 in
+    let i' = known.args.idec.new in
+    let F : AtFrame i' W alpha (length t) =
+        record { d1 = d1; d1' = A.d1'; io1 = A.io1; io2 = A.io2; p1 = A.p1; h2 = A.h2; opened = O; begins = A.begins; e = e;
+                 held = ap (λ (i : WebPIDecoder). i.vp8) known.end-idec;
+                 dozes = subst (λ (i : WebPIDecoder). Dozes HookPuts W d1 d3 A.io2 A.h2 e i.io i.params i.mode_rows (length t)) (sym known.end-idec) Z; } in
+    ( ap (λ (i : WebPIDecoder). i.chunk_size) known.end-idec
+    , inl (ap (λ (i : WebPIDecoder). i.state) known.end-idec ∙ known.requires.state, stop, P.patient stop, F) )
+
+pub idec_dec-decode_remaining-returns-then-not-status_is_ok-clause-pieces {𝓁} : idec_dec-decode_remaining-returns-then-not-status_is_ok-clause-pieces-goal {𝓁}
+idec_dec-decode_remaining-returns-then-not-status_is_ok-clause-pieces known W alpha f plane n L a_is A le G =
+    let old = known.args.idec.old in
+    let t = known.args.«data».now in
+    let more = known.args.more in
+    let d1 = A.d1 in
+    let O = A.opened in
+    let d3 = A.begins.d3 in
+    let D = known.in-Some-resumed.field-0 in
+    let bytes = L.0 in
+    let up : Awake HookPuts W t more d1 d3 A.io2 A.h2 D old.io old.params old.mode_rows =
+        elim known.match-take.branch [
+          inl way ↦
+            let is = sym way.resumed-is ∙ known.in-Some-resumed.is in
+            let e_is : way.in-Some.field-0 ≡ A.e = some-injective way.in-Some.field-0 A.e (sym way.in-Some.is ∙ known.take.ensures.value ∙ A.held) in
+            let R = way.vp8_resume-resumed.ensures in
+            let al : known.args.alpha_data ≡ d1.alpha_data = row_inj known.args.alpha_data d1.alpha_data (a_is ∙ sym O.alpha_is ∙ ap row_now (sym O.same_alpha)) in
+            wake HookPuts W t more d1 d3 A.io2 A.h2 A.e D old.io old.params old.mode_rows n known.args.alpha_data bytes A.dozes le G
+              (subst (λ x. Reseated x D) e_is (R.value D is)) (subst (λ x. Woke x D t (chunk_of known.args.alpha_data)) e_is (R.exact D is)) (R.payload D is) al
+        | inr way ↦ absurd (none-ne-some D (sym way.resumed-is ∙ known.in-Some-resumed.is))
+        ] in
+    let P = known.vp8_decode_part-status.ensures in
+    let r = known.vp8_decode_part-status.result in
+    let d' = known.borrow-vp8_decode_part.new in
+    let io' = known.borrow-vp8_decode_part-2.new in
+    let h' = known.borrow-vp8_decode_part-3.new in
+    let modes' = known.borrow-vp8_decode_part-4.new in
+    let ends : PartEnds HookPuts (fulls W d1) up.whole (lift (fulls W d1) d3) A.io2 A.h2 d' io' h' modes' more r =
+        P.frame (fulls W d1) up.whole (lift (fulls W d1) d3) A.io2 A.h2 up.supplied up.held in
+    let going : r ≢ VP8StatusCode.Suspended =
+        λ e. elim known.in_default.is [
+          inl a ↦ absurd (cc (sym a.is ∙ e))
+        | inr (inl a) ↦ absurd (cc (sym a.is ∙ e))
+        | inr (inr (inl a)) ↦ absurd (cc (sym a.is ∙ e))
+        | inr (inr (inr (inl a))) ↦ absurd (cc (sym a.is ∙ e))
+        | inr (inr (inr (inr (inl a)))) ↦ absurd (cc (sym a.is ∙ e))
+        | inr (inr (inr (inr (inr (inl a))))) ↦ absurd (cc (sym a.is ∙ e))
+        | inr (inr (inr (inr (inr (inr a))))) ↦ absurd (cc (sym a.is ∙ e))
+        ] in
+    let h9 = known.borrow-vp8_exit_critical-3.new in
+    let over_ = all_done HookSets HookPuts HookTears W d1 A.d1' d' A.io1 A.io2 io' A.p1 A.h2 h' h9 more up.whole modes' r A.begins O.ready O.start O.keeps
+        ends going known.vp8_exit_critical.ensures.tears in
+    let bad = known.status_is_ok.ensures.no known.if-not-status_is_ok.is in
+    elim over_ [
+      inl good ↦ absurd (bad good.0)
+    | inr no_ ↦ absurd (bool_clash false (frame_ends W alpha f plane L d1 A.d1' A.io1 A.p1 h9 false O no_.1).0 refl)
+    ]
+
+pub idec_dec-decode_remaining-returns-clause-pieces {𝓁} : idec_dec-decode_remaining-returns-clause-pieces-goal {𝓁}
+idec_dec-decode_remaining-returns-clause-pieces known W alpha f plane n L a_is A le G =
+    let old = known.args.idec.old in
+    let t = known.args.«data».now in
+    let more = known.args.more in
+    let d1 = A.d1 in
+    let O = A.opened in
+    let d3 = A.begins.d3 in
+    let D = known.in-Some-resumed.field-0 in
+    let bytes = L.0 in
+    let up : Awake HookPuts W t more d1 d3 A.io2 A.h2 D old.io old.params old.mode_rows =
+        elim known.match-take.branch [
+          inl way ↦
+            let is = sym way.resumed-is ∙ known.in-Some-resumed.is in
+            let e_is : way.in-Some.field-0 ≡ A.e = some-injective way.in-Some.field-0 A.e (sym way.in-Some.is ∙ known.take.ensures.value ∙ A.held) in
+            let R = way.vp8_resume-resumed.ensures in
+            let al : known.args.alpha_data ≡ d1.alpha_data = row_inj known.args.alpha_data d1.alpha_data (a_is ∙ sym O.alpha_is ∙ ap row_now (sym O.same_alpha)) in
+            wake HookPuts W t more d1 d3 A.io2 A.h2 A.e D old.io old.params old.mode_rows n known.args.alpha_data bytes A.dozes le G
+              (subst (λ x. Reseated x D) e_is (R.value D is)) (subst (λ x. Woke x D t (chunk_of known.args.alpha_data)) e_is (R.exact D is)) (R.payload D is) al
+        | inr way ↦ absurd (none-ne-some D (sym way.resumed-is ∙ known.in-Some-resumed.is))
+        ] in
+    let P = known.vp8_decode_part-status.ensures in
+    let r = known.vp8_decode_part-status.result in
+    let d' = known.borrow-vp8_decode_part.new in
+    let io' = known.borrow-vp8_decode_part-2.new in
+    let h' = known.borrow-vp8_decode_part-3.new in
+    let modes' = known.borrow-vp8_decode_part-4.new in
+    let ends : PartEnds HookPuts (fulls W d1) up.whole (lift (fulls W d1) d3) A.io2 A.h2 d' io' h' modes' more r =
+        P.frame (fulls W d1) up.whole (lift (fulls W d1) d3) A.io2 A.h2 up.supplied up.held in
+    let going : r ≢ VP8StatusCode.Suspended =
+        λ e. elim known.in_default.is [
+          inl a ↦ absurd (cc (sym a.is ∙ e))
+        | inr (inl a) ↦ absurd (cc (sym a.is ∙ e))
+        | inr (inr (inl a)) ↦ absurd (cc (sym a.is ∙ e))
+        | inr (inr (inr (inl a))) ↦ absurd (cc (sym a.is ∙ e))
+        | inr (inr (inr (inr (inl a)))) ↦ absurd (cc (sym a.is ∙ e))
+        | inr (inr (inr (inr (inr (inl a))))) ↦ absurd (cc (sym a.is ∙ e))
+        | inr (inr (inr (inr (inr (inr a))))) ↦ absurd (cc (sym a.is ∙ e))
+        ] in
+    let h9 = known.borrow-vp8_exit_critical-3.new in
+    let over_ = all_done HookSets HookPuts HookTears W d1 A.d1' d' A.io1 A.io2 io' A.p1 A.h2 h' h9 more up.whole modes' r A.begins O.ready O.start O.keeps
+        ends going known.vp8_exit_critical.ensures.tears in
+    let fine = known.status_is_ok.ensures.yes known.if-not-status_is_ok.is in
+    elim over_ [
+      inl good ↦
+        ( ap (λ (i : WebPIDecoder). i.chunk_size) known.end-idec
+        , inr ( ap (λ (i : WebPIDecoder). i.state) known.end-idec, fine
+              , ap (λ (i : WebPIDecoder). i.params.output) known.end-idec
+                ∙ (frame_ends W alpha f plane L d1 A.d1' A.io1 A.p1 h9 true O good.1).1 ) )
+    | inr no_ ↦ absurd (no_.0 fine)
+    ]
+
+-- ---- `DecodeWebPHeaders`
+
+pub idec_dec-decode_webp_headers-returns-in-NotEnoughData-clause-lossy {𝓁} : idec_dec-decode_webp_headers-returns-in-NotEnoughData-clause-lossy-goal {𝓁}
+idec_dec-decode_webp_headers-returns-in-NotEnoughData-clause-lossy known F vp8x alph bits f plane L B blank =
+    let t = known.args.buf.now in
+    let h = known.borrow-webp_parse_headers.new in
+    let r = known.webp_parse_headers-status.result in
+    let W = known.webp_parse_headers-status.ensures in
+    let part : HeadersPart t h r = subst (λ d. HeadersPart d h r) known.new-headers.ensures.input (W.part refl) in
+    let got = part F B vp8x alph bits f.width f.height false (loss_still F vp8x alph bits f plane L) in
+    let short : length t < length F =
+        let le : length t ≤ length F = omega (ap length B.1, length-append t B.0) in
+        elim (eq-or-lt_of_le le) [
+          inr lt ↦ lt
+        | inl same ↦
+            let all : t ≡ F = begins_all t F B (omega (same)) in
+            let read : HeadersRead F h r = subst (λ d. HeadersRead d h r) (known.new-headers.ensures.input ∙ all) W.value in
+            let ok = (read (Layout.still vp8x alph bits) L.0).1 f.width f.height false
+                (inr (L.1, loss_head (payload F bits) (frame_alpha F alph) f plane L.3, refl)) L.2 in
+            absurd (cc (sym ok ∙ known.in-NotEnoughData.is))
+        ] in
+    inl ( ap (λ (i : WebPIDecoder). i.state) known.end-idec ∙ known.requires.state, refl, short
+        , subst (λ (i : WebPIDecoder). Plain i) (sym known.end-idec) blank )
+
+pub idec_dec-decode_webp_headers-returns-in_default-clause-lossy {𝓁} : idec_dec-decode_webp_headers-returns-in_default-clause-lossy-goal {𝓁}
+idec_dec-decode_webp_headers-returns-in_default-clause-lossy known F vp8x alph bits f plane L B blank =
+    let t = known.args.buf.now in
+    let h = known.borrow-webp_parse_headers.new in
+    let r = known.webp_parse_headers-status.result in
+    let W = known.webp_parse_headers-status.ensures in
+    let part : HeadersPart t h r = subst (λ d. HeadersPart d h r) known.new-headers.ensures.input (W.part refl) in
+    let got = part F B vp8x alph bits f.width f.height false (loss_still F vp8x alph bits f plane L) in
+    elim got [
+      inl s ↦ elim known.in_default.is [ inl a ↦ absurd (cc (sym a.is ∙ s))
+              | inr (inl a) ↦ absurd (cc (sym a.is ∙ s))
+              | inr (inr (inl a)) ↦ absurd (cc (sym a.is ∙ s))
+              | inr (inr (inr (inl a))) ↦ absurd (cc (sym a.is ∙ s))
+              | inr (inr (inr (inr (inl a)))) ↦ absurd (cc (sym a.is ∙ s))
+              | inr (inr (inr (inr (inr a)))) ↦ absurd (cc (sym a.is ∙ s)) ]
+    | inr o ↦ elim known.in_default.is [ inl a ↦ absurd (cc (sym a.is ∙ o.0))
+              | inr (inl a) ↦ absurd (cc (sym a.is ∙ o.0))
+              | inr (inr (inl a)) ↦ absurd (cc (sym a.is ∙ o.0))
+              | inr (inr (inr (inl a))) ↦ absurd (cc (sym a.is ∙ o.0))
+              | inr (inr (inr (inr (inl a)))) ↦ absurd (cc (sym a.is ∙ o.0))
+              | inr (inr (inr (inr (inr a)))) ↦ absurd (cc (sym a.is ∙ o.0)) ]
+    ]
+
+pub idec_dec-decode_webp_headers-returns-clause-lossy {𝓁} : idec_dec-decode_webp_headers-returns-clause-lossy-goal {𝓁}
+idec_dec-decode_webp_headers-returns-clause-lossy known F vp8x alph bits f plane L B blank =
+    let t = known.args.buf.now in
+    let h = known.borrow-webp_parse_headers.new in
+    let r = known.webp_parse_headers-status.result in
+    let W = known.webp_parse_headers-status.ensures in
+    let part : HeadersPart t h r = subst (λ d. HeadersPart d h r) known.new-headers.ensures.input (W.part refl) in
+    let got = part F B vp8x alph bits f.width f.height false (loss_still F vp8x alph bits f plane L) in
+    elim got [
+      inl s ↦ absurd (cc (sym known.in-Ok.is ∙ s))
+    | inr o ↦
+        let kind : h.is_lossless ≡ false = o.1.2 ∙ ap (λ n. eqb n VP8L) L.1 in
+        let state : known.if-is_lossless.value ≡ DecState.Vp8Header =
+            elim known.if-is_lossless.branch [
+              inl way ↦ absurd (bool_clash h.is_lossless way.if-is_lossless.is kind)
+            | inr way ↦ way.value-is
+            ] in
+        let start : h.offset ≤ length t = omega (W.start o.0, ap length known.new-headers.ensures.input) in
+        inr ( ap (λ (i : WebPIDecoder). i.state) known.end-idec ∙ state
+            , ( ap (λ (i : WebPIDecoder). i.offset) known.end-idec ∙ o.1.0
+              , ap (λ (i : WebPIDecoder). i.chunk_size) known.end-idec ∙ o.1.1
+              , ap (λ (i : WebPIDecoder). i.alpha_start) known.end-idec ∙ o.1.3
+              , ap (λ (i : WebPIDecoder). i.alpha_size) known.end-idec ∙ o.1.4 )
+            , subst (λ (i : WebPIDecoder). Plain i) (sym known.end-idec) blank
+            , omega (start, o.1.0) )
+    ]
+
+-- ---- `IDecode`
+
+pub idec_dec-i_decode-returns-clause-lossy {𝓁} : idec_dec-i_decode-returns-clause-lossy-goal {𝓁}
+idec_dec-i_decode-returns-clause-lossy known F vp8x alph bits f plane m L B le at going =
+    let old = known.args.idec.old in
+    let buf = known.args.buf.now in
+    let n = length buf in
+    let W = payload F bits in
+    let alpha = frame_alpha F alph in
+    let inside = bits_inside F vp8x alph bits L.0 in
+    let len = less_len F bits refl inside in
+    let i0 = known.if-is_webp_header.idec in
+    let e0 : Sited alph bits i0 × Inside bits W alpha n i0 × (bits.off ≤ n) × IdecSafe i0 n =
+        elim known.if-is_webp_header.branch [
+          inl way ↦
+            let hs = known.is_webp_header.ensures.yes way.if-is_webp_header.is in
+            let plain : Plain old =
+                elim at [
+                  inl a ↦ a.1
+                | inr (inl a) ↦
+                    elim a.1 [
+                      inl x ↦ absurd (cc (sym x.0 ∙ hs))
+                    | inr (inl x) ↦ absurd (cc (sym x.0 ∙ hs))
+                    | inr (inr x) ↦ absurd (cc (sym x.0 ∙ hs))
+                    ]
+                | inr (inr a) ↦ absurd (going a.0)
+                ] in
+            elim (way.decode_webp_headers-status.ensures.lossy F vp8x alph bits f plane L B plain) [
+              inl w ↦ absurd (way.is_webp_header-then-is_webp_header.ensures.no way.if-is_webp_header-then-is_webp_header.is w.0)
+            | inr x ↦
+                subst (λ (i : WebPIDecoder). Sited alph bits i × Inside bits W alpha n i × (bits.off ≤ n) × IdecSafe i n) (sym way.idec-is)
+                  (x.1, inl (x.0, x.2), x.3, way.decode_webp_headers-status.ensures.safe)
+            ]
+        | inr way ↦
+            let no_ = known.is_webp_header.ensures.no way.if-is_webp_header.is in
+            let E : Sited alph bits old × Inside bits W alpha n old =
+                elim at [
+                  inl a ↦ absurd (no_ a.0)
+                | inr (inl a) ↦
+                    (a.0, (elim a.1 [
+                      inl x ↦ inl x
+                    | inr (inl x) ↦ inr (inl x)
+                    | inr (inr x) ↦ inr (inr (x.0, x.1, omega (x.2, le), x.3, x.4))
+                    ]))
+                | inr (inr a) ↦ absurd (going a.0)
+                ] in
+            subst (λ (i : WebPIDecoder). Sited alph bits i × Inside bits W alpha n i × (bits.off ≤ n) × IdecSafe i n) (sym way.idec-is)
+              (E.0, E.1, omega (known.requires.safe.0, E.0.0), known.requires.safe)
+        ] in
+    let off = e0.2 in
+    let more = known.after-if-unknown.more in
+    let t = known.if-more.«data».now in
+    let cut : CutPart t W bits n (length F) more =
+        elim known.after-if-unknown.branch [
+          inl A ↦
+            let short : n - bits.off < bits.size =
+                elim A.after-if-unknown-2.branch [
+                  inl u ↦
+                    let big : i0.chunk_size ≡ 18446744073709551615 = grind (sym known.unknown.is ∙ u.if-unknown.is) in
+                    absurd (omega (big, e0.0.1, inside, L.4))
+                | inr u ↦ omega (u.if-sub-chunk_size.is, u.len.ensures.value, e0.0.0, e0.0.1)
+                ] in
+            elim known.if-more.branch [
+              inl w ↦
+                cut_begun buf F vp8x alph bits L.0 B off short t
+                  (ap (λ (x : RefValue (List ℕ)). x.now) w.data-is ∙ w.checked_subslice-data.ensures.picks ∙ ap (λ o. drop o buf) e0.0.0)
+                  more A.more-is
+            | inr w ↦ absurd (bool_clash more A.more-is w.if-more.is)
+            ]
+        | inr A ↦
+            let enough : bits.size ≤ n - bits.off = omega (A.if-sub-chunk_size.is, A.len.ensures.value, e0.0.0, e0.0.1) in
+            elim known.if-more.branch [
+              inl w ↦ absurd (bool_clash more w.if-more.is A.more-is)
+            | inr w ↦
+                cut_whole buf F vp8x alph bits L.0 B off enough t
+                  (ap (λ (x : RefValue (List ℕ)). x.now) w.data-is ∙ w.checked_subslice-data-else-more.ensures.picks
+                   ∙ ap (λ o. drop o (take (o + i0.chunk_size) buf)) e0.0.0
+                   ∙ ap (λ z. drop bits.off (take (bits.off + z) buf)) e0.0.1)
+                  more A.more-is
+            ]
+        ] in
+    let G : Handed t W more = cut.0 in
+    let a = known.match-alpha_start.alpha_data in
+    let a_is : row_now a ≡ alpha =
+        alpha_cut buf F alph B
+          (λ c is. let p = e0.3.1 c.off (e0.0.2 ∙ ap alpha_off is) in omega (p, e0.0.3, ap alpha_len is))
+          a i0.alpha_start i0.alpha_size e0.0.2 e0.0.3
+          (elim known.match-alpha_start.branch [
+             inl way ↦ inr (way.in-Some.field-0, way.in-Some.is, way.checked_subslice.result, way.alpha_data-is, way.checked_subslice.ensures.picks)
+           | inr way ↦ inl (way.in-None.is, way.alpha_data-is)
+           ]) in
+    let sited : (i i' : WebPIDecoder) → Sited alph bits i → PlacesKept i i' → i'.chunk_size ≡ i.chunk_size → Sited alph bits i' =
+        λ i i' s p c. (p.0 ∙ s.0, c ∙ s.1, p.1 ∙ s.2, p.2 ∙ s.3) in
+    let i1 = known.if-is_vp8_header.idec in
+    let r1 = known.if-is_vp8_header.status in
+    let s1 : Stage1 alph bits W alpha t more i1 r1 =
+        elim known.if-is_vp8_header.branch [
+          inl way ↦
+            let hs = known.is_vp8_header.ensures.yes way.if-is_vp8_header.is in
+            let plain : Plain i0 =
+                elim e0.1 [
+                  inl x ↦ x.1
+                | inr (inl x) ↦ absurd (cc (sym x.0 ∙ hs))
+                | inr (inr x) ↦ absurd (cc (sym x.0 ∙ hs))
+                ] in
+            let D = way.decode_vp8_frame_header-status.ensures in
+            let q = D.pieces W alpha f plane L.3 (e0.0.1 ∙ sym len) plain G in
+            let j = way.borrow-decode_vp8_frame_header.new in
+            subst (λ (i : WebPIDecoder). Stage1 alph bits W alpha t more i r1) (sym way.idec-is)
+              (subst (λ (r : VP8StatusCode). Stage1 alph bits W alpha t more j r) (sym way.status-is)
+                ( sited i0 j e0.0 D.places q.0
+                , (elim q.2 [ inl w ↦ inl (w.0, q.1, (w.1, w.2)) | inr d ↦ inr (inl (d.0, q.1, d.1)) ]) ))
+        | inr way ↦
+            let no_ = known.is_vp8_header.ensures.no way.if-is_vp8_header.is in
+            subst (λ (i : WebPIDecoder). Stage1 alph bits W alpha t more i r1) (sym way.idec-is)
+              ( e0.0
+              , (elim e0.1 [
+                   inl x ↦ absurd (no_ x.0)
+                 | inr (inl x) ↦ inr (inl x)
+                 | inr (inr x) ↦
+                     let fit : x.1 ≤ length t =
+                         elim cut.0 [ inl g ↦ omega (x.2, x.3, cut.4 g.0) | inr g ↦ omega (x.3, len, ap length g.1) ] in
+                     inr (inr (x.0, x.1, fit, x.4))
+                 ]) )
+        ] in
+    let i2 = known.if-is_vp8_parts0.idec in
+    let r2 = known.if-is_vp8_parts0.status in
+    let s2 : Stage2 alph bits W alpha t more i2 r2 =
+        elim known.if-is_vp8_parts0.branch [
+          inl way ↦
+            let hs = known.is_vp8_parts0.ensures.yes way.if-is_vp8_parts0.is in
+            let x : Plain i1 × (i1.part0_size ≤ length W) =
+                elim s1.1 [
+                  inl x ↦ absurd (cc (sym x.0 ∙ hs))
+                | inr (inl x) ↦ (x.1, x.2)
+                | inr (inr x) ↦ absurd (cc (sym x.0 ∙ hs))
+                ] in
+            let D = way.decode_partition0-status.ensures in
+            let q = D.pieces W alpha f plane L.3 a_is x.0 x.1 G in
+            let j = way.borrow-decode_partition0.new in
+            subst (λ (i : WebPIDecoder). Stage2 alph bits W alpha t more i r2) (sym way.idec-is)
+              (subst (λ (r : VP8StatusCode). Stage2 alph bits W alpha t more j r) (sym way.status-is)
+                ( sited i1 j s1.0 D.places q.0
+                , (elim q.1 [ inl w ↦ inr (inl (w.0, w.3, w.4, (w.1, w.2))) | inr d ↦ inr (inr (d.0, length t, le_refl (length t), d.2)) ]) ))
+        | inr way ↦
+            let no_ = known.is_vp8_parts0.ensures.no way.if-is_vp8_parts0.is in
+            subst (λ (i : WebPIDecoder). Stage2 alph bits W alpha t more i r2) (sym way.idec-is)
+              (subst (λ (r : VP8StatusCode). Stage2 alph bits W alpha t more i1 r) (sym way.status-is)
+                ( s1.0, (elim s1.1 [ inl x ↦ inl x | inr (inl x) ↦ absurd (no_ x.0) | inr (inr x) ↦ inr (inr x) ]) ))
+        ] in
+    let i3 = known.if-is_vp8_data.idec in
+    let r3 = known.if-is_vp8_data.status in
+    let s3 : Stage3 alph bits W alpha f plane t more i3 r3 =
+        elim known.if-is_vp8_data.branch [
+          inl way ↦
+            let hs = known.is_vp8_data.ensures.yes way.if-is_vp8_data.is in
+            let x : (k : ℕ) × (k ≤ length t) × AtFrame i2 W alpha k =
+                elim s2.1 [
+                  inl x ↦ absurd (cc (sym x.0 ∙ hs))
+                | inr (inl x) ↦ absurd (cc (sym x.0 ∙ hs))
+                | inr (inr x) ↦ (x.1, x.2, x.3)
+                ] in
+            let D = way.decode_remaining-status.ensures in
+            let q = D.pieces W alpha f plane x.0 L.3 a_is x.2 x.1 G in
+            let j = way.borrow-decode_remaining.new in
+            subst (λ (i : WebPIDecoder). Stage3 alph bits W alpha f plane t more i r3) (sym way.idec-is)
+              (subst (λ (r : VP8StatusCode). Stage3 alph bits W alpha f plane t more j r) (sym way.status-is)
+                (elim q.1 [ inl w ↦ inl (sited i2 j s2.0 D.places q.0, inr (inr (w.0, w.3)), (w.1, w.2)) | inr d ↦ inr d ]))
+        | inr way ↦
+            let no_ = known.is_vp8_data.ensures.no way.if-is_vp8_data.is in
+            subst (λ (i : WebPIDecoder). Stage3 alph bits W alpha f plane t more i r3) (sym way.idec-is)
+              (subst (λ (r : VP8StatusCode). Stage3 alph bits W alpha f plane t more i2 r) (sym way.status-is)
+                (elim s2.1 [
+                   inl x ↦ inl (s2.0, inl (x.0, x.1), x.2)
+                 | inr (inl x) ↦ inl (s2.0, inr (inl (x.0, x.1, x.2)), x.3)
+                 | inr (inr x) ↦ absurd (no_ x.0)
+                 ]))
+        ] in
+    let not3 = stage3_not alph bits W alpha f plane t more i3 r3 s3 in
+    let i4 = known.if-is_vp8l_header.idec in
+    let r4 = known.if-is_vp8l_header.status in
+    let s4 : Stage3 alph bits W alpha f plane t more i4 r4 =
+        elim known.if-is_vp8l_header.branch [
+          inl way ↦ absurd (not3.0 (known.is_vp8l_header.ensures.yes way.if-is_vp8l_header.is))
+        | inr way ↦
+            subst (λ (i : WebPIDecoder). Stage3 alph bits W alpha f plane t more i r4) (sym way.idec-is)
+              (subst (λ (r : VP8StatusCode). Stage3 alph bits W alpha f plane t more i3 r) (sym way.status-is) s3)
+        ] in
+    let i5 = known.args.idec.new in
+    let r5 = known.if-is_vp8l_data.status in
+    let s5 : Stage3 alph bits W alpha f plane t more i5 r5 =
+        elim known.if-is_vp8l_data.branch [
+          inl way ↦ absurd ((stage3_not alph bits W alpha f plane t more i4 r4 s4).1 (known.is_vp8l_data.ensures.yes way.if-is_vp8l_data.is))
+        | inr way ↦
+            subst (λ (i : WebPIDecoder). Stage3 alph bits W alpha f plane t more i r5) (sym way.end-idec)
+              (subst (λ (r : VP8StatusCode). Stage3 alph bits W alpha f plane t more i4 r) (sym way.status-is) s4)
+        ] in
+    elim s5 [
+      inl w ↦
+        let not_done : i5.state ≢ DecState.Done =
+            λ e. elim w.1 [
+              inl x ↦ absurd (cc (sym x.0 ∙ e))
+            | inr (inl x) ↦ absurd (cc (sym x.0 ∙ e))
+            | inr (inr x) ↦ absurd (cc (sym x.0 ∙ e))
+            ] in
+        ( inr (inl (w.0, (elim w.1 [
+            inl x ↦ inl x
+          | inr (inl x) ↦ inr (inl x)
+          | inr (inr x) ↦ inr (inr (x.0, length t, cut.1, cut.2, x.1))
+          ])))
+        , inr (not_done, w.2.0, cut.3 w.2.1) )
+    | inr d ↦ (inr (inr (d.0, d.2)), inl (d.0, d.1))
+    ]
+
+pub idec_dec-webp_i_append-returns-clause-lossy {𝓁} : idec_dec-webp_i_append-returns-clause-lossy-goal {𝓁}
+idec_dec-webp_i_append-returns-clause-lossy known F vp8x alph bits f plane t L fed B =
+    let old = known.args.idec.old in
+    let p = known.args.«data».now in
+    let W = payload F bits in
+    let alpha = frame_alpha F alph in
+    let going : old.state ≢ DecState.Done =
+        λ e. absurd (cc (sym (known.i_dec_check_status.ensures.checked.0 e) ∙ known.in-Suspended.is)) in
+    let g : (old.state ≢ DecState.Done) × (old.buf ≡ t) × (old.mode ≢ MemBufferMode.Map) × (length t < length F)
+              × AtLoss alph bits W alpha f plane (length t) old =
+        elim fed [ inl d ↦ absurd (going d.0) | inr g ↦ g ] in
+    let b = known.borrow-extend_from_slice.new in
+    let s = known.checked_subslice.result.now in
+    let E = known.extend_from_slice.ensures.value in
+    let taken : known.replace-buf.result ≡ t = known.replace-buf.ensures.value ∙ g.1 in
+    let b_is : b ≡ t ++ p = E.2 ∙ ap (λ l. l ++ E.0) taken ∙ ap (λ l. t ++ l) (equal_clones p E.0 E.1) in
+    let s_is : s ≡ t ++ p =
+        ap (λ (r : RefValue (List ℕ)). r.now) known.checked_subslice.ensures.picks ∙ known.deref.ensures.value ∙ b_is in
+    let D = known.i_decode-status.ensures in
+    let j = known.borrow-i_decode.new in
+    let le : length t ≤ length s = omega (ap length s_is, length-append t p) in
+    let q = D.lossy F vp8x alph bits f plane (length t) L (subst (λ l. Starts F l) (sym s_is) B) le
+        (loss_fed old MemBufferMode.Append known.borrow-replace.new old.mapped alph bits W alpha f plane (length t) g.4) going in
+    let new_is : known.args.idec.new ≡ fed_by j j.mode b j.mapped = known.end-idec in
+    let st : known.args.idec.new.state ≡ j.state = ap (λ (i : WebPIDecoder). i.state) new_is in
+    elim q.1 [
+      inl d ↦
+        let out = loss_done alph bits W alpha f plane (length s) j q.0 d.0 in
+        let done = st ∙ d.0 in
+        (inl (done, ap (λ (i : WebPIDecoder). i.params.output) new_is ∙ out), inl (done, d.1))
+    | inr w ↦
+        let not_done : known.args.idec.new.state ≢ DecState.Done = λ e. w.0 (sym st ∙ e) in
+        let held : AtLoss alph bits W alpha f plane (length (t ++ p)) known.args.idec.new =
+            subst (λ (i : WebPIDecoder). AtLoss alph bits W alpha f plane (length (t ++ p)) i) (sym new_is)
+              (loss_fed j j.mode b j.mapped alph bits W alpha f plane (length (t ++ p))
+                (subst (λ n. AtLoss alph bits W alpha f plane n j) (ap length s_is) q.0)) in
+        let mode : known.args.idec.new.mode ≡ MemBufferMode.Append = ap (λ (i : WebPIDecoder). i.mode) new_is ∙ D.mode.0 in
+        ( inr ( not_done, ap (λ (i : WebPIDecoder). i.buf) new_is ∙ b_is, (λ e. absurd (cc (sym mode ∙ e)))
+              , omega (w.2, ap length s_is), held )
+        , inr (not_done, w.1) )
+    ]
+
+pub idec_dec-webp_i_update-returns-clause-lossy {𝓁} : idec_dec-webp_i_update-returns-clause-lossy-goal {𝓁}
+idec_dec-webp_i_update-returns-clause-lossy known F vp8x alph bits f plane n L shown le B =
+    let old = known.args.idec.old in
+    let t = known.args.«data».now in
+    let W = payload F bits in
+    let alpha = frame_alpha F alph in
+    let going : old.state ≢ DecState.Done =
+        λ e. absurd (cc (sym (known.i_dec_check_status.ensures.checked.0 e) ∙ known.in-Suspended.is)) in
+    let g : (old.state ≢ DecState.Done) × (old.mode ≢ MemBufferMode.Append) × (old.mapped ≤ n) × (n < length F)
+              × AtLoss alph bits W alpha f plane n old =
+        elim shown [ inl d ↦ absurd (going d.0) | inr g ↦ g ] in
+    let D = known.i_decode.ensures in
+    let new = known.args.idec.new in
+    let q = D.lossy F vp8x alph bits f plane n L B le
+        (loss_fed old MemBufferMode.Map old.buf known.len-mapped.result alph bits W alpha f plane n g.4) going in
+    elim q.1 [
+      inl d ↦ (inl (d.0, loss_done alph bits W alpha f plane (length t) new q.0 d.0), inl (d.0, d.1))
+    | inr w ↦
+        ( inr ( w.0, (λ e. absurd (cc (sym D.mode.0 ∙ e))), omega (D.mode.1, known.len-mapped.ensures.value), w.2, q.0 )
+        , inr (w.0, w.1) )
+    ]

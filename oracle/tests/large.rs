@@ -6,6 +6,7 @@ use image::codecs::{gif, jpeg, png, webp};
 use image::{ExtendedColorType, ImageEncoder};
 use jpeg_encoder::SamplingFactor;
 use oracle_image::images::{Counts, compare, picture};
+use oracle_image::verdicts::{Verdicts, judge};
 use oracle_image::{Random, mutate};
 
 fn size(random: &mut Random, i: u64) -> (u32, u32) {
@@ -46,7 +47,7 @@ fn files(random: &mut Random, w: u32, h: u32) -> Vec<(String, Vec<u8>)> {
             jpeg::JpegEncoder::new_with_quality(&mut out, quality)
                 .encode(pixels, w, h, color)
                 .unwrap();
-            let out = encode(name, out, |out| {
+            let out = encode(&format!("jpeg {name}"), out, |out| {
                 ours::jpeg::JpegEncoder::new_with_quality(out, quality)
                     .encode(pixels, w, h, our_color)
                     .unwrap();
@@ -55,13 +56,13 @@ fn files(random: &mut Random, w: u32, h: u32) -> Vec<(String, Vec<u8>)> {
         }
         let mut out = Vec::new();
         png::PngEncoder::new(&mut out).write_image(pixels, w, h, color).unwrap();
-        let out = encode(name, out, |out| {
+        let out = encode(&format!("png {name}"), out, |out| {
             ours::png::PngEncoder::new(out).write_image(pixels, w, h, our_color).unwrap();
         });
         add(&format!("png {name}"), out);
         let mut out = Vec::new();
         webp::WebPEncoder::new_lossless(&mut out).encode(pixels, w, h, color).unwrap();
-        let out = encode(name, out, |out| {
+        let out = encode(&format!("lossless webp {name}"), out, |out| {
             ours::webp::WebPEncoder::new_lossless(out).encode(pixels, w, h, our_color).unwrap();
         });
         add(&format!("lossless webp {name}"), out);
@@ -108,13 +109,18 @@ fn large_pictures() {
     let mut random = Random::new(SEED);
     let mut whole = Counts::default();
     let mut damaged = Counts::default();
+    let mut damaged_webps = Verdicts::default();
     for i in 0..sizes {
         let (w, h) = size(&mut random, i);
         for (name, bytes) in files(&mut random, w, h) {
             compare(&mut whole, &bytes, || name.clone());
             let broken = mutate(&mut random, &bytes);
-            compare(&mut damaged, &broken, || format!("damaged {name}"));
+            if name.contains("webp") {
+                judge(&mut damaged_webps, &broken);
+            } else {
+                compare(&mut damaged, &broken, || format!("damaged {name}"));
+            }
         }
     }
-    println!("large, seed {SEED}, {sizes} sizes: whole {whole:?}, damaged {damaged:?}");
+    println!("large, seed {SEED}, {sizes} sizes: whole {whole:?}, damaged {damaged:?} and WebP {damaged_webps:?}");
 }

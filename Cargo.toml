@@ -12,7 +12,7 @@ default = ["cargo"]
 cargo = []
 
 [dependencies]
-rattle_flate2 = { path = "../rattle-flate2" }
+rattle_image_core = { path = "core" }
 
 # Only to link libwebp into the unit tests.
 [dev-dependencies]
