@@ -1,0 +1,28 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+# The encoder and what it needs, with the options of libwebp-sys 0.9.6 on x86-64. link/build.rs of
+# rattle_image has the same ones for cargo.
+cc_library(
+    name = "webp",
+    srcs = glob([
+        "sharpyuv/*.c",
+        "src/dsp/*.c",
+        "src/enc/*.c",
+        "src/utils/*.c",
+    ]),
+    hdrs = glob(["**/*.h"]),
+    copts = [
+        "-fvisibility=hidden",
+        "-w",
+    ],
+    includes = ["."],
+    linkopts = ["-lm"],
+    local_defines = [
+        "NDEBUG=1",
+        "WEBP_HAVE_SSE2=1",
+        "_THREAD_SAFE=1",
+    ],
+    # sharpyuv/sharpyuv_cpu.c includes this file.
+    textual_hdrs = ["src/dsp/cpu.c"],
+    visibility = ["//visibility:public"],
+)

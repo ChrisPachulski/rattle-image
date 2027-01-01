@@ -1,0 +1,47 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+# Loops that rattle_image also has in Rust, for processors with AVX2, and what finds out if this is one.
+# link/build.rs compiles them for cargo.
+cc_library(
+    name = "avx2",
+    srcs = glob(["c/*_avx2.c"]),
+    copts = [
+        "-fvisibility=hidden",
+        "-mavx2",
+        "-mpclmul",
+    ],
+)
+
+cc_library(
+    name = "cpu",
+    srcs = ["c/cpu.c"],
+    copts = ["-fvisibility=hidden"],
+)
+
+rattle_library(
+    name = "rattle_image",
+    cc_deps = [
+        ":avx2",
+        ":cpu",
+        "@libwebp//:webp",
+    ],
+    # `static AVX2` in src/kernels.rs is of a type of the standard library.
+    const_eval = True,
+    proved = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rattle//library/std",
+        "@rattle_flate2//:rattle_flate2",
+    ],
+)
+
+# The unit tests, compiled by Rattle: bazel test //:rattle_image_test
+rattle_test(
+    name = "rattle_image_test",
+    crate = ":rattle_image",
+    cc_deps = [],
+    # libwebp wants more than the 100 KiB that C gets by default.
+    foreign_stack = 1048576,
+    proved = False,
+)

@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "bench_image",
+    cc_deps = [],
+    # libwebp wants more than the 100 KiB that C gets by default.
+    foreign_stack = 1048576,
+    o3 = True,
+    proved = False,
+    deps = [
+        "//:rattle_image",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,32 @@
+module(
+    name = "rattle_image",
+    version = "0.1.0",
+)
+
+# The rattle/ folder of a checkout of https://github.com/anthropics/rattle whose compiler is built.
+# Change the path to where yours is.
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)
+
+bazel_dep(name = "rattle_flate2")
+local_path_override(
+    module_name = "rattle_flate2",
+    path = "../rattle-flate2",
+)
+
+bazel_dep(name = "rules_cc", version = "0.2.18")
+
+# libwebp, as the crate libwebp-sys 0.9.6 has it in its vendor folder.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "libwebp",
+    build_file = "//third_party/libwebp:libwebp.BUILD.bazel",
+    sha256 = "54cd30df7c7165ce74a456e4ca9732c603e8dc5e60784558c1c6dc047f876733",
+    strip_prefix = "libwebp-sys-0.9.6/vendor",
+    type = "tar.gz",
+    url = "https://static.crates.io/crates/libwebp-sys/libwebp-sys-0.9.6.crate",
+)

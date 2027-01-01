@@ -1,0 +1,19 @@
+[package]
+name = "rattle_image"
+version = "0.1.0"
+edition = "2024"
+license = "MIT AND IJG AND BSD-3-Clause AND MIT-CMU"
+description = "Decoding, resizing and encoding images in Rattle and Rust: the parts of image, fast_image_resize and webp most programs call"
+publish = false
+
+# On under cargo and unknown to Rattle: the unit tests then name the crate that links libwebp.
+[features]
+default = ["cargo"]
+cargo = []
+
+[dependencies]
+rattle_flate2 = { path = "../rattle-flate2" }
+
+# Only to link libwebp into the unit tests.
+[dev-dependencies]
+rattle_image_link = { path = "link" }
